@@ -1,0 +1,14 @@
+rotation of
+
+a b     a->
+             b-v
+     -> ^
+c d     |
+        c  <-d
+
+2x2 possible? - yes, but if angle == size its 90deg and counted already
+
+....  ....
+.ab.  .ca.
+.cd.  .db.
+....  ....
