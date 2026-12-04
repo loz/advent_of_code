@@ -14,42 +14,53 @@ class Puzzle:
     if line != '':
       self.barcodes.append(line)
 
-  def match(self, barcode, pattern):
-    for c in range(len(barcode)):
-      if barcode[c] != '?' and barcode[c] != pattern[c]:
-        return False
-    return True
+  def next_char(self, barcode, position):
+    for p in range(position, len(barcode)):
+      if barcode[p] != '?':
+        return p
+    return len(barcode)
 
-  def try_stem(self, barcode, stem):
-    count = len(barcode) // len(stem) + 1
-    pattern = stem * count
-    return self.match(barcode, pattern)
-
-  def stem(self, barcode, stem, letters):
-    #print ('Stemming', barcode, ':', stem, 'with', letters)
-    if len(stem) == len(barcode):
-      return stem
-    l = len(stem)
-    letter = barcode[l]
-    if letter != '?':
-      newstem = stem + letter
-      if self.try_stem(barcode, newstem):
-        return newstem
+  def resolve(self, barcode, stem):
+    pos = 0
+    chars = list(stem)
+    #print('Resolve')
+    #print(' ', stem)
+    #print('&', barcode)
+    for ch in barcode:
+      sch = chars[pos]
+      if sch == '?':
+        #print('$', sch, ch)
+        chars[pos] = ch
+      elif ch == '?':
+        pass
+      elif sch == ch:
+        pass
       else:
-        return self.stem(barcode, newstem, letters)
-    else:
-      options = []
-      for letter in letters:
-        newstem = stem + letter
-        if self.try_stem(barcode, newstem):
-          options.append(newstem)
-        else:
-          options.append(self.stem(barcode, newstem, letters))
-      shortest = options[0]
-      for o in options:
-        if len(o) < len(shortest):
-          shortest = o
-      return shortest
+        return False
+      pos += 1
+      pos = pos % len(stem)
+      #print('>', ''.join(chars), pos)
+    return ''.join(chars)
+
+    
+  def search(self, barcode):
+    #print('Search')
+    pos = self.next_char(barcode, 0)
+    found = False
+    while not found:
+    #for i in range(3):
+      stem = barcode[0:pos+1]
+      #print(barcode, ':>', stem, pos)
+      rstem = self.resolve(barcode, stem)
+      if rstem:
+        #print(rstem)
+        return rstem
+      else:
+        #print('Nope')
+        #pos = self.next_char(barcode, pos+1)
+        pos += 1
+      if len(stem) == len(barcode):
+        return False
 
   def shortest(self, barcode):
     letters = []
@@ -61,11 +72,9 @@ class Puzzle:
     elif len(letters) == 1:
       return letters[0]
     else:
-      return self.stem(barcode, "", letters)
+      return self.search(barcode)
 
-        
-
-  def result(self):
+  def result1(self):
     total = 0
     for code in self.barcodes:
       pattern = self.shortest(code)
@@ -73,6 +82,11 @@ class Puzzle:
       total += len(pattern)
     print('Total Cost', total)
 
+  def result(self):
+    barcode = "".join(self.barcodes)
+    pattern = self.shortest(barcode)
+    print(pattern)
+    print("Pattern Length:", len(pattern))
 
 if __name__ == '__main__':
   puz = Puzzle()

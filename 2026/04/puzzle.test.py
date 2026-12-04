@@ -43,14 +43,14 @@ v??o???
 
     #                       ?vbg?vbg
     code = puzzle.shortest("??bg?v??")
-    self.assertEqual(code, "bvbg")
+    self.assertEqual(code, "?vbg")
 
   def test_puzzle_finds_interleaved_pattern(self):
     puzzle = puz.Puzzle()
 
     #                       o?yv?o?y
     code = puzzle.shortest("o??v???y")
-    self.assertEqual(code, 'ooyvo')
+    self.assertEqual(code, 'o?yv?')
 
 
   def test_puzzle_finds_interleaved_pattern2(self):
@@ -63,7 +63,7 @@ v??o???
     puzzle = puz.Puzzle()
 
     code = puzzle.shortest("?b??b?y")
-    self.assertEqual(code,"ybb")
+    self.assertEqual(code,"yb?")
 
   def test_puzzle_finds_interleaved_pattern4(self):
     puzzle = puz.Puzzle()
