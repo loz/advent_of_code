@@ -1,6 +1,11 @@
 import sys
 from colorama import Fore
 from PIL import Image, ImageDraw
+from scipy import sparse
+from scipy.sparse.linalg import lsqr
+import numpy as np
+from collections import defaultdict
+import util
 
 class Puzzle:
 
@@ -9,6 +14,9 @@ class Puzzle:
     self.resolved = {}
     self.inverted = {}
     self.resolving = {}
+    self.numvars = 0
+    self.variables = {}
+    self.vlookup = {}
 
   def process(self, text):
     for line in text.split('\n'):
@@ -70,294 +78,67 @@ class Puzzle:
     location = self.resolve('SHOVEL')
     print('Resolved to', location)
 
-  def resultx(self):
-    location = self.resolve('SHOVEL')
-    minx = location[0]
-    maxx = location[0]
-    miny = location[1]
-    maxy = location[1]
-    for loc in self.resolved:
-      x, y = self.resolved[loc]
-      if x < minx:
-        minx = x
-      if x > maxx:
-        maxx = x
-      if y < miny:
-        miny = y
-      if y > maxy:
-        maxy = y
-    print('Bounds:', (minx, miny), (maxx, maxy))
-    w = maxx-minx
-    h = maxy-miny
-    img = Image.new("RGB", (w,h))
-    d = ImageDraw.Draw(img)
-    for loc in self.resolved:
-      x, y = self.resolved[loc]
-      ox = x-minx
-      oy = y-miny
-      d.point((ox,oy), fill=(255,255,255))
-      
-    img.show()
+  def add_equation(self, terms, rhs):
+    n = len(self.rhs)
+    for idx, term in terms:
+      self.rows.append(n)
+      self.cols.append(idx)
+      self.data.append(term)
+    self.rhs.append(rhs)
 
-  def invert(self):
-    inverted = {}
-    for loc in self.map:
-      for rule in self.map[loc]:
-        left, right = rule
-        if left == 'between':
-          a, b = right
-          an = inverted.get(a, [])
-          an.append(loc)
-          inverted[a] = an
-          bn = inverted.get(b, [])
-          bn.append(loc)
-          inverted[b] = bn
-        elif left != None:
-          #Resolve right now, as is constant
-          self.resolved[loc] = left
-        else:
-          a = right
-          an = inverted.get(a, [])
-          an.append(loc)
-          inverted[a] = an
-    self.inverted = inverted
+  def variable_number(self, key):
+    if key not in self.variables:
+      n = self.numvars 
+      self.variables[key] = n
+      self.vlookup[n] = key + 'x'
+      self.vlookup[n+1] = key + 'y'
+      self.numvars += 2
+    return self.variables[key]
 
-  def tryiresolve(self,loc):
-    if loc in self.resolved:
-      return self.resolved[loc]
-    
-    for source in self.inverted[loc]:
-      if source in self.resolved:
-        print('iresolve:', loc, '<=', source)
-      elif source in self.map:
-        rules = self.map[source]
-        print('iresolve:', loc, '<+', source, rules)
+  def add_rule(self, key, rule):
+    if rule[1] == None:
+      x,y = rule[0]
+      self.eqs_x.append( ({key: 1}, x) )
+      self.eqs_y.append( ({key: 1}, y) )
+    elif rule[0] == 'between':
+      a, b = rule[1]
 
-    return None
-
-  def tryresolve(self, loc):
-    if loc in self.resolved:
-      return self.resolved[loc]
-    if loc not in self.map:
-      return None
-    rules = self.map[loc]
-    result = None
-    for rule in rules:
-      left, right = rule
-      if right == None:
-        result = left
-      elif left == 'between':
-        lloc = self.tryresolve(right[0])
-        rloc = self.tryresolve(right[1])
-        if lloc != None and rloc != None:
-          x = 0
-          y = 0
-          if lloc[0] > rloc[0]:
-            x = rloc[0] + (lloc[0]-rloc[0])//2
-          else:
-            x = lloc[0] + (rloc[0]-lloc[0])//2
-          if lloc[1] > rloc[1]:
-            y = rloc[1] + (lloc[1]-rloc[1])//2
-          else:
-            y = lloc[1] + (rloc[1]-lloc[1])//2
-          result = (x,y)
-      else:
-        other = self.tryresolve(right)
-        if other == None:
-          return None
-        x = other[0] + left[0]
-        y = other[1] + left[1]
-        result = (x,y)
-    if result:
-      self.resolved[loc] = result
-    return result
-
-  def iresolve(self, loc, indent=0):
-    if loc in self.resolved:
-      print(' ' * indent, '==', loc, self.resolved[loc])
-      return loc
-    self.resolving[loc] = True
-    if loc in self.map:
-      #Forward Resolve
-      rules = self.map[loc]
-      print(' ' * indent, 'Fwd  Resolve', loc, rules)
-      for rule in rules:
-        print(' ' * indent, '->', loc, rule)
-        left, right = rule
-        if left == 'between':
-          a, b = right
-          if a not in self.resolving:
-            ar = self.iresolve(a, indent+1)
-          if b not in self.resolving:
-            br = self.iresolve(b, indent+1)
-        else:
-          print(' ' * indent, '??')
+      self.eqs_x.append( ({key: 2, a: -1, b: -1}, 0) )
+      self.eqs_y.append( ({key: 2, a: -1, b: -1}, 0) )
     else:
-      #Back Resolve
-      dependencies = list(set(self.inverted[loc]))
-      print(' ' * indent,'Back Resolve', loc, dependencies)
-      for dep in dependencies:
-        if dep not in self.resolving:
-          dresult = self.iresolve(dep, indent+1)
-          
-
-  def xiresolve(self, loc):
-    toresolve = [loc]
-    while toresolve:
-      loc = toresolve.pop()
-      self.resolving[loc] = True
-      if loc in self.resolved:
-        pass
-      else:
-        #print('Resolving', loc)
-        if loc in self.inverted:
-          #print(loc, '<=', self.inverted[loc])
-          for lc in self.inverted[loc]:
-            if lc not in self.resolving:
-              toresolve.append(lc)
-        if loc in self.map:
-          for rule in self.map[loc]:
-            #print(loc, '=>', rule)
-            left, right = rule
-            if right == None:
-              pass
-            elif left == 'between':
-              if right[0] not in self.resolving:
-                toresolve.append(right[0])
-              if right[1] not in self.resolving:
-                toresolve.append(right[1])
-            else:
-              if right not in self.resolving:
-                toresolve.append(right)
-    count = -1
-    print('='*20)
-    while count != 0:
-      count = 0
-      for loc in list(self.resolving.keys()):
-        result = self.tryresolve(loc)
-        if result:
-          print(loc, '=', result)
-          count += 1
-          del self.resolving[loc]
-        elif loc in self.map:
-          print(loc, '->', self.map[loc])
-        else:
-          result = self.tryiresolve(loc)
-          if result:
-            print(loc, '=', result)
-            count += 1
-            del self.resolving[loc]
-          else:
-            print(loc, '<-', self.inverted[loc])
-      print('===', count, 'resolved ===')
+      c = rule[1]
+      x, y = rule[0]
+      self.eqs_x.append( ({key: 1, c: -1}, x) )
+      self.eqs_y.append( ({key: 1, c: -1}, y) )
 
 
-  def tograph(self):
-    graph = {}
-    for node in self.map:
-      visits = graph.get(node, set([]))
-      rules = self.map[node]
-      for rule in rules:
-        left, right = rule
-        if right == None:
-          visits.add(('val', left, None))
-        elif left == 'between':
-          #print(node, '-> {', right[0], right[1], '}')
-          visits.add(('node', right[0], rule))
-          visits.add(('node', right[1], rule))
-        else:
-          visits.add(('node', right, rule))
-          #print(node, '->', right)
-      graph[node] = visits
-    return graph
 
-  def bigraph(self, ograph):
-    graph = {}
-    for node in ograph:
-      visits = ograph[node]
-      nset = graph.get(node, set([]))
-
-      for vnode in visits:
-        ntype = vnode[0]
-        if ntype == 'val':
-          nset.add(vnode)
-        else:
-          nset.add(vnode)
-          nval = vnode[1]
-          vset = graph.get(nval, set([]))
-          vset.add(('node', node, 'inverse'))
-          graph[nval] = vset
-      graph[node] = nset
-    return graph
-
-  def simplify(self, graph, loc):
-    count = 0
-    tovisit = [loc]
-    visited = {}
-    while tovisit:
-      loc = tovisit.pop()
-      visited[loc] = True
-      nodes = graph[loc]
-      if len(nodes) == 1:
-        node = list(nodes)[0]
-        ntype, ndest, nrule = node
-        if ntype == 'node' and ndest not in visited:
-          tovisit.append(ndest)
-        elif ntype == 'val':
-          print('Simplify?', loc, ndest)
-      else:
-        for node in nodes:
-          ntype, val, nrule = node
-          if ntype == 'node' and val not in visited:
-            tovisit.append(val)
-    return count
-
-  def traverse(self, graph, loc):
-    tovisit = [loc]
-    visited = {}
-    while tovisit:
-      loc = tovisit.pop()
-      visited[loc] = True
-      nodes = list( graph[loc] )
-      nstr = ""
-      for node in nodes:
-        ntype, val = node
-        if ntype == 'node':
-          nstr += ' ' + val
-          if val not in visited: #and node in graph:
-            tovisit.append(val)
-        else:
-          nstr = "\"" + str(val) + "\""
-      print(loc, '-> {',  nstr,'}')
-
-  def dumpgraph(self, graph):
-    for node in graph:
-      print(node, graph[node])
-
-  def xxxresult(self):
-    graph = self.tograph()
-    bgraph = self.bigraph(graph)
-    self.dumpgraph(bgraph)
-    count = self.simplify(bgraph, 'X')
-    print('Simplified', count)
-    #self.dumpgraph(bgraph)
-    #self.traverse(bgraph, 'X')
-
-    #self.invert()
-    #self.resolve('SHOVEL')
-    #x = self.iresolve('X')
-    #print('X', x)
+  def show_equation(self, i, matrix, b, residual_vec):
+    terms = []
+    row = matrix.getrow(i)
+    for j, coeff in zip(row.indices, row.data):
+      vj = self.vlookup[j]
+      terms.append(f"{coeff:+g}*{vj}")
+    print(f"eq {i}: {' '.join(terms)} = {b[i]}   (residual {residual_vec[i]:+.4f})")
 
   def result(self):
-    self.invert
+    self.eqs_x = []
+    self.eqs_y = []
+
     for key in self.map:
-      self.tryresolve(key)
-    for key in self.map:
-      if key not in self.resolved:
-        if key in self.inverted:
-          print(key, 'unresolved', self.inverted[key])
-        if key in self.map:
-          print(key, 'unresolved', self.map[key])
+      rules = self.map[key]
+      for rule in rules:
+        self.add_rule(key, rule)
+
+    for e in range(len(self.eqs_x)):
+      print(e, self.eqs_x[e], self.eqs_y[e])
+
+    sol_x = util.solve(self.eqs_x)
+    sol_y = util.solve(self.eqs_y)
+    
+    for var in ['X', 'SHOVEL']:
+      print(var, ':', sol_x[var], sol_y[var])
+
     
 if __name__ == '__main__':
   puz = Puzzle()
