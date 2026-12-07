@@ -172,7 +172,36 @@ class Puzzle:
       self.resolved[loc] = result
     return result
 
-  def iresolve(self, loc):
+  def iresolve(self, loc, indent=0):
+    if loc in self.resolved:
+      print(' ' * indent, '==', loc, self.resolved[loc])
+      return loc
+    self.resolving[loc] = True
+    if loc in self.map:
+      #Forward Resolve
+      rules = self.map[loc]
+      print(' ' * indent, 'Fwd  Resolve', loc, rules)
+      for rule in rules:
+        print(' ' * indent, '->', loc, rule)
+        left, right = rule
+        if left == 'between':
+          a, b = right
+          if a not in self.resolving:
+            ar = self.iresolve(a, indent+1)
+          if b not in self.resolving:
+            br = self.iresolve(b, indent+1)
+        else:
+          print(' ' * indent, '??')
+    else:
+      #Back Resolve
+      dependencies = list(set(self.inverted[loc]))
+      print(' ' * indent,'Back Resolve', loc, dependencies)
+      for dep in dependencies:
+        if dep not in self.resolving:
+          dresult = self.iresolve(dep, indent+1)
+          
+
+  def xiresolve(self, loc):
     toresolve = [loc]
     while toresolve:
       loc = toresolve.pop()
@@ -222,9 +251,113 @@ class Puzzle:
             print(loc, '<-', self.inverted[loc])
       print('===', count, 'resolved ===')
 
+
+  def tograph(self):
+    graph = {}
+    for node in self.map:
+      visits = graph.get(node, set([]))
+      rules = self.map[node]
+      for rule in rules:
+        left, right = rule
+        if right == None:
+          visits.add(('val', left, None))
+        elif left == 'between':
+          #print(node, '-> {', right[0], right[1], '}')
+          visits.add(('node', right[0], rule))
+          visits.add(('node', right[1], rule))
+        else:
+          visits.add(('node', right, rule))
+          #print(node, '->', right)
+      graph[node] = visits
+    return graph
+
+  def bigraph(self, ograph):
+    graph = {}
+    for node in ograph:
+      visits = ograph[node]
+      nset = graph.get(node, set([]))
+
+      for vnode in visits:
+        ntype = vnode[0]
+        if ntype == 'val':
+          nset.add(vnode)
+        else:
+          nset.add(vnode)
+          nval = vnode[1]
+          vset = graph.get(nval, set([]))
+          vset.add(('node', node, 'inverse'))
+          graph[nval] = vset
+      graph[node] = nset
+    return graph
+
+  def simplify(self, graph, loc):
+    count = 0
+    tovisit = [loc]
+    visited = {}
+    while tovisit:
+      loc = tovisit.pop()
+      visited[loc] = True
+      nodes = graph[loc]
+      if len(nodes) == 1:
+        node = list(nodes)[0]
+        ntype, ndest, nrule = node
+        if ntype == 'node' and ndest not in visited:
+          tovisit.append(ndest)
+        elif ntype == 'val':
+          print('Simplify?', loc, ndest)
+      else:
+        for node in nodes:
+          ntype, val, nrule = node
+          if ntype == 'node' and val not in visited:
+            tovisit.append(val)
+    return count
+
+  def traverse(self, graph, loc):
+    tovisit = [loc]
+    visited = {}
+    while tovisit:
+      loc = tovisit.pop()
+      visited[loc] = True
+      nodes = list( graph[loc] )
+      nstr = ""
+      for node in nodes:
+        ntype, val = node
+        if ntype == 'node':
+          nstr += ' ' + val
+          if val not in visited: #and node in graph:
+            tovisit.append(val)
+        else:
+          nstr = "\"" + str(val) + "\""
+      print(loc, '-> {',  nstr,'}')
+
+  def dumpgraph(self, graph):
+    for node in graph:
+      print(node, graph[node])
+
+  def xxxresult(self):
+    graph = self.tograph()
+    bgraph = self.bigraph(graph)
+    self.dumpgraph(bgraph)
+    count = self.simplify(bgraph, 'X')
+    print('Simplified', count)
+    #self.dumpgraph(bgraph)
+    #self.traverse(bgraph, 'X')
+
+    #self.invert()
+    #self.resolve('SHOVEL')
+    #x = self.iresolve('X')
+    #print('X', x)
+
   def result(self):
-    self.invert()
-    x = self.iresolve('X')
+    self.invert
+    for key in self.map:
+      self.tryresolve(key)
+    for key in self.map:
+      if key not in self.resolved:
+        if key in self.inverted:
+          print(key, 'unresolved', self.inverted[key])
+        if key in self.map:
+          print(key, 'unresolved', self.map[key])
     
 if __name__ == '__main__':
   puz = Puzzle()
