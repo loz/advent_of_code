@@ -32,5 +32,17 @@ Password length: 6
     """
     self.assertEqual(password, 'cbcaca')
 
+  def test_backtrack(self):
+    puzzle=puz.Puzzle()
+    puzzle.seed='abc'
+    puzzle.start = 10
+    puzzle.length = 6
+
+    self.assertEqual(puzzle.backtrack(4), 'a')
+    self.assertEqual(puzzle.backtrack(10), 'c')
+    self.assertEqual(puzzle.backtrack(18), 'c')
+    self.assertEqual(puzzle.backtrack(15), 'a')
+    
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

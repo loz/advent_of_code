@@ -36,16 +36,61 @@ class Puzzle:
       #print(''.join(letters))
       #print()
       n = n + 1
+      #a = len(self.seed) + (n*(n+1)//2)
+      #print(f'Step {n+1}: length {len(letters)} a:{a}')
     #print()
     #print(''.join(letters))
     #print(' ' * (self.start-1) + '^'*self.length)
     passchunk = letters[self.start-1:self.start+self.length-1]
     return ''.join(passchunk)
 
-  def result(self):
+  def result1(self):
     password = self.generate()
     print('Password: ', password)
 
+  def backtrack(self, letter, indent=0):
+    def find_k(letter, n):
+      k = 0
+      a = 0
+      while True:
+        k = k + 1
+        a = n + (k*(k+1)//2)
+        if a >= letter:
+          k = k -1
+          a = n + (k*(k+1)//2)
+          return (k, a)
+
+    n = len(self.seed)
+    kp, la = find_k(letter, n)
+    k = kp+1
+    lo = letter-la
+    r = (2*k)-1
+    if (letter-1) < n :
+      lp = letter
+      #print(' '*indent, letter, 'is', lo, 'after', la, 'chars @k=', k, 'range', r, '->', lp)
+      return self.seed[letter-1] #letter
+    else:
+      lp = r - lo + 1
+      #print(' '*indent, letter, 'is', lo, 'after', la, 'chars @k=', k, 'range', r, '->', lp)
+      return self.backtrack(lp, indent+1)
+
+  def result(self):
+    target_start = self.start + 100000000000000
+    #target_start = self.start
+    targetlen = target_start + self.length
+  
+    letters = []
+    mapped = []
+    for i in range(self.length):
+      letters.append(target_start + i)
+    print('Calculate Letters:', letters)
+    #l = self.backtrack(letters[0])
+    #print(letters[0], '->', l)
+    #return
+    for letter in letters:
+      l = self.backtrack(letter)
+      mapped.append(l)
+    print(''.join(mapped))
 
 if __name__ == '__main__':
   puz = Puzzle()
