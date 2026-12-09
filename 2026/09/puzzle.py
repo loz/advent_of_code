@@ -1,5 +1,21 @@
 import sys
-from colorama import Fore
+from colorama import Fore, Cursor, ansi
+
+fb = 0
+rq = 1
+un = 3
+
+STATEMAP = {
+  fb: 'fb',
+  rq: 'rq',
+  un: 'un'
+}
+
+def statestr(state):
+  value = []
+  for s in list(state):
+    value.append(STATEMAP[s])
+  return ','.join(value)
 
 class Puzzle:
 
@@ -13,6 +29,34 @@ class Puzzle:
     '.': 0,
     '#': 0
   }
+
+
+  MAPPING = {
+    #up, down, left, right => 
+    (fb, fb, fb, fb) : '#',
+    (fb, fb, rq, rq) : '-',
+    (rq, rq, fb, fb) : '|',
+
+    (fb, rq, fb, rq) : 'F',
+    (fb, rq, rq, fb) : '7',
+    (rq, fb, fb, rq) : 'L',
+    (rq, fb, rq, fb) : 'J'
+  }
+
+  DELTAS = {
+    0: ( 0,-1), #up
+    1: ( 0, 1), #down
+    2: (-1, 0), #left
+    3: ( 1, 0)  #right
+  }
+
+  PAIRS = {
+    0: 1, #up -> down
+    1: 0, #down -> up
+    2: 3, #left -> right
+    3: 2  #right -> left
+  }
+
 
   def __init__(self):
     self.traces = {}
@@ -102,68 +146,215 @@ class Puzzle:
       print(line)
     return time
 
-  def _follow(self, x, y, t, frm, traces, visited):
-    frx, fry = frm
-    nvisited = {**visited, (x,y): t}
-    if t == '-':
-      if frx == x-1: #going right
-        return self._trace(x+1, y, (x,y), traces, nvisited)
-      else: #going left
-        return self._trace(x-1, y, (x,y), traces, nvisited)
-    elif t == '|':
-      if fry == y-1: #going down
-        return self._trace(x, y+1, (x,y), traces, nvisited)
-      else: #going up
-        return self._trace(x, y-1, (x,y), traces, nvisited)
-    elif t == 'F':
-      if fry == y+1: #going up->right
-        return self._trace(x+1, y, (x,y), traces, nvisited)
-      else: #going left->down
-        return self._trace(x, y+1, (x,y), traces, nvisited)
-    elif t == '7':
-      if fry == y+1: #going up->left
-        return self._trace(x-1, y, (x,y), traces, nvisited)
-      else: #going right->down
-        return self._trace(x, y+1, (x,y), traces, nvisited)
-    elif t == 'L':
-      if fry == y-1: #going dn->right
-        return self._trace(x+1, y, (x,y), traces, nvisited)
-      else: #going left->up
-        return self._trace(x, y-1, (x,y), traces, nvisited)
-    elif t == 'J':
-      if fry == y-1: #going dn->left
-        return self._trace(x-1, y, (x,y), traces, nvisited)
-      else: #going right->up
-        return self._trace(x, y-1, (x,y), traces, nvisited)
+  def to_graph(self):
+    def to_node(t):
+      for k in self.MAPPING:
+        if self.MAPPING[k] == t:
+          return k
+      return (un, un, un, un)
 
-  def _trace(self, x, y, frm, traces, visited):
-    if x == 0 and y == 0:
-      return (traces, len(visited))
-    elif (x,y) in visited:
-      return (traces, len(visited))
+    nodes = {}
+    for y in range(self.h):
+      for x in range(self.w):
+        t = self.trace_at(x,y)
+        n = to_node(t)
+        nodes[(x,y)] = n
 
-    #print('Trace', (x,y), len(visited))
+    return nodes
 
-    t = self.trace_at(x,y, traces)
-    if t == '.':
-      best = None
-      bestv = 0
-      for c in self.candidates(x,y, traces):
-        ntraces = {**traces, (x,y): c}
-        (traced, v) = self._follow(x, y, c, frm, ntraces, visited)
-        #print(c, 'traced', v)
-        if v > bestv:
-          best = traced
-          bestv = v
-      return (best, bestv)
-    else:
-      return self._follow(x,y,t,frm, traces, visited)
+  def resolve_edges(self, graph):
+    resolved = 0
+    for node in graph:
+      x, y = node
+      state = graph[node]
+      newstate = []
+      for d in range(4):
+        od = self.PAIRS[d]
+        delta = self.DELTAS[d]
+        ox, oy = x + delta[0], y + delta[1]
+        onode = (ox, oy)
+        if onode not in graph:
+          if state[d] not in [un, fb]:
+            raise 'Error'
+          else:
+            newstate.append(fb)
+        else:
+          ostate = graph[onode]
+          if state[d] != ostate[od]:
+            if state[d] == un:
+              newstate.append(ostate[od])
+              resolved += 1
+            elif ostate[od] != un:
+              print('Failing To Resolve:', statestr(state), 'vs', statestr(ostate))
+              raise 'Error'
+            else:
+              newstate.append(state[d])
+          else:
+            newstate.append(state[d])
+      graph[node] = tuple(newstate)
+    return resolved
 
-  def trace_path(self):
-    x, y = 0, 0
-    t = self.trace_at(x,y)
-    visited = {(x,y):t}
-    return self._trace(x+1,y, (x,y), self.traces, visited)
+
+  def display(self, graph, path, reset=True):
+    if reset:
+      print(Cursor.POS(0,0))
+    for y in range(self.h):
+      line = ""
+      for x in range(self.w):
+        n = graph[(x,y)]
+        ch = '.'
+        if n in self.MAPPING:
+          ch = self.MAPPING[n]
+        if (x,y) in path:
+          ch = Fore.GREEN + ch + Fore.RESET
+        line += ch
+      print(line)
+
+     
+  def calculate_target_length(self):
+    count = 0
+    for n in self.traces:
+      if self.traces[n] != '#':
+        count += 1
+    return count
+
+  def resolve_path(self, graph, target_len):
+    
+    def find_unresolved(graph):
+      for n in graph:
+        state = list(graph[n])
+        if any(map(lambda x: x==un, state)):
+          return n
+      return None
+
+    def suitable(loc, graph, state):
+      state
+      options = []
+      for valid in self.MAPPING:
+        if valid == (fb, fb, fb, fb):
+          continue
+        if all(
+          state[d] == valid[d] or state[d] == un for d in range(4)
+        ):
+          options.append(valid)
+      return options
+
+    def make_consistent(loc, graph, trail):
+      x, y = loc
+      state = graph[loc]
+      for d in range(4):
+        delta = self.DELTAS[d]
+        pair  = self.PAIRS[d]
+        ox, oy = x + delta[0], y + delta[1]
+        oloc = (ox, oy)
+        if oloc not in graph:
+          if state[d] != fb:
+            print('Bad')
+            return False
+        else:
+          ostate = list(graph[oloc])
+          #if loc == (1,1):
+          #  print('Propagate 1,1', statestr(state), 'vs', oloc, ':', statestr(ostate), '@', d, 'vs', pair)
+          if ostate[pair] != state[d]:
+            if state[d] in [fb, rq] and ostate[pair] == un:
+              ostatenew = list(ostate)
+              ostatenew[pair] = state[d]
+
+              trail.append((oloc, tuple(ostate)))
+              graph[oloc] = tuple(ostatenew)
+            else:
+              print('Off', statestr(state), 'vs', statestr(ostate), d, 'vs', pair)
+              print('? Propagate', loc, statestr(state), 'vs', oloc, ':', statestr(ostate), '@', d, 'vs', pair)
+              print('Trail:', trail)
+              #raise 'Huh?'
+              return False
+          else:
+            pass
+      return True
+        
+
+    def apply(graph, trail, path, decisions):
+      if len(decisions) == 0:
+        return False
+      decision = decisions[-1]
+      #print('Applying:', decision)
+      loc = decision['loc']
+      options = decision['options']
+      nxt = decision['next']
+      if nxt >= len(options):
+        return False #options exhausted
+      marker = decision['marker']
+      trail.append((loc, graph[loc]))
+      option = options[nxt]
+      
+      #print(loc, '->', option, statestr(option), self.MAPPING[option])
+      graph[loc] = options[nxt]
+      decisions[-1]['next'] = nxt + 1
+      if make_consistent(loc, graph, trail):
+        return True
+      else:
+        return False
+
+    def rollback(graph, trail, path, decisions):
+      if len(decisions) == 0:
+        return False
+      decision = decisions[-1]
+      #print('Rolling Back:', decision)
+      loc = decision['loc']
+      options = decision['options']
+      nxt = decision['next']
+      marker = decision['marker']
+      while len(trail) > marker:
+        oloc, ogstate = trail.pop()
+        graph[oloc] = ogstate
+      if nxt < len(options):
+        return True
+      else:
+        gone = decisions.pop()
+        #Rollback trail to next marker
+        if decisions:
+          nmarker = decisions[-1]['marker']
+          while len(trail) > nmarker:
+            oloc, ogstate = trail.pop()
+            graph[oloc] = ogstate
+        return True
+      
+
+    def resolve_loc(graph, loc, trail, path, decisions):
+      #self.display(graph, path)
+      state = graph[loc]
+      options = suitable(loc, graph, state)
+      #print('Resolving', loc, statestr(state), options)
+      decision = {
+        'loc': loc,
+        'options': options,
+        'next': 0,
+        'marker': len(trail)
+      }
+      #print('Decision Frame:', decision)
+      decisions.append(decision)
+
+
+    trail = []
+    path = []
+    decisions = []
+    toresolve = find_unresolved(graph)
+    resolve_loc(graph, toresolve, trail, path, decisions)
+    while toresolve != None:
+      mpath = list(map(lambda x: x[0], trail))
+      self.display(graph, mpath) #, reset=False)
+      #print('')
+      if apply(graph, trail, path, decisions):
+        toresolve = find_unresolved(graph)
+        if toresolve:
+          resolve_loc(graph, toresolve, trail, path, decisions)
+      else:
+        if not rollback(graph, trail, path, decisions):
+          print('No more rollback possible')
+          raise 'Stop'
+    print('Resolved:')
+    self.display(graph, mpath) #, reset=False)
+
 
   def result1(self):
     self.resolve()
@@ -172,11 +363,22 @@ class Puzzle:
 
   def result(self):
     self.resolve()
-    (path, v)  = self.trace_path()
-    print('Visited', v, 'vs', self.w * self.h)
-    time = self.printboard(path)
-    print('Time Cost', time)
-
+    graph = self.to_graph()
+    count = -1
+    while count != 0:
+      count = self.resolve_edges(graph)
+      #print('*'*20)
+      #print(count, 'Edges resolved')
+    #self.display(graph, [], reset=False)
+    print('*'*20)
+    loc = (1,2)
+    state = graph[loc]
+    print(loc, state, statestr(state))
+    #return
+    target_length = self.calculate_target_length()
+    print(ansi.clear_screen(2))
+    self.resolve_path(graph, target_length)
+    #print(count, 'resolved')
 
 if __name__ == '__main__':
   puz = Puzzle()
