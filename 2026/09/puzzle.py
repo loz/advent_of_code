@@ -196,6 +196,7 @@ class Puzzle:
 
 
   def display(self, graph, path, reset=True):
+    time = 0
     if reset:
       print(Cursor.POS(0,0))
     for y in range(self.h):
@@ -205,10 +206,16 @@ class Puzzle:
         ch = '.'
         if n in self.MAPPING:
           ch = self.MAPPING[n]
+        
+        base = self.COSTS[ch]
+        cost = base * (1 + y + (x*1000))
+        time += cost
+
         if (x,y) in path:
           ch = Fore.GREEN + ch + Fore.RESET
         line += ch
       print(line)
+    return time
 
      
   def calculate_target_length(self):
@@ -239,7 +246,7 @@ class Puzzle:
           options.append(valid)
       return options
 
-    def make_consistent(loc, graph, trail):
+    def make_consistent(loc, graph, trail, unresolved):
       x, y = loc
       state = graph[loc]
       for d in range(4):
@@ -261,7 +268,7 @@ class Puzzle:
               ostatenew[pair] = state[d]
 
               trail.append((oloc, tuple(ostate)))
-              graph[oloc] = tuple(ostatenew)
+              update(graph, oloc, tuple(ostatenew), unresolved)
             else:
               print('Off', statestr(state), 'vs', statestr(ostate), d, 'vs', pair)
               print('? Propagate', loc, statestr(state), 'vs', oloc, ':', statestr(ostate), '@', d, 'vs', pair)
@@ -271,9 +278,21 @@ class Puzzle:
           else:
             pass
       return True
+
+    def is_resolved(state):
+      return not any(map(lambda x: x == un, list(state)))
+
+    def update(graph, loc, newstate, unresolved):
+      curstate = graph[loc]
+      if is_resolved(curstate) and not is_resolved(newstate):
+        unresolved.append(loc)
+      else:
+        if is_resolved(newstate) and not is_resolved(curstate):
+          unresolved.remove(loc)
+      graph[loc] = newstate
         
 
-    def apply(graph, trail, path, decisions):
+    def apply(graph, trail, path, decisions, unresolved):
       if len(decisions) == 0:
         return False
       decision = decisions[-1]
@@ -288,14 +307,15 @@ class Puzzle:
       option = options[nxt]
       
       #print(loc, '->', option, statestr(option), self.MAPPING[option])
-      graph[loc] = options[nxt]
+      update(graph, loc, options[nxt], unresolved)
+
       decisions[-1]['next'] = nxt + 1
-      if make_consistent(loc, graph, trail):
+      if make_consistent(loc, graph, trail, unresolved):
         return True
       else:
         return False
 
-    def rollback(graph, trail, path, decisions):
+    def rollback(graph, trail, path, decisions, unresolved):
       if len(decisions) == 0:
         return False
       decision = decisions[-1]
@@ -306,7 +326,7 @@ class Puzzle:
       marker = decision['marker']
       while len(trail) > marker:
         oloc, ogstate = trail.pop()
-        graph[oloc] = ogstate
+        update(graph, oloc, ogstate, unresolved)
       if nxt < len(options):
         return True
       else:
@@ -316,7 +336,7 @@ class Puzzle:
           nmarker = decisions[-1]['marker']
           while len(trail) > nmarker:
             oloc, ogstate = trail.pop()
-            graph[oloc] = ogstate
+            update(graph, oloc, ogstate, unresolved)
         return True
       
 
@@ -338,22 +358,29 @@ class Puzzle:
     trail = []
     path = []
     decisions = []
-    toresolve = find_unresolved(graph)
+    unresolved = []
+    for node in graph:
+      if any(map(lambda x: x==un, list(graph[node]))):
+        unresolved.append(node)
+
+    toresolve = unresolved[0]
     resolve_loc(graph, toresolve, trail, path, decisions)
-    while toresolve != None:
-      mpath = list(map(lambda x: x[0], trail))
-      self.display(graph, mpath) #, reset=False)
+    while unresolved:
+      #mpath = list(map(lambda x: x[0], trail))
+      #self.display(graph, mpath) #, reset=False)
       #print('')
-      if apply(graph, trail, path, decisions):
+      if apply(graph, trail, path, decisions, unresolved):
         toresolve = find_unresolved(graph)
         if toresolve:
           resolve_loc(graph, toresolve, trail, path, decisions)
       else:
-        if not rollback(graph, trail, path, decisions):
+        if not rollback(graph, trail, path, decisions, unresolved):
           print('No more rollback possible')
           raise 'Stop'
     print('Resolved:')
-    self.display(graph, mpath) #, reset=False)
+    cost = self.display(graph, []) #, reset=False)
+    print('Cost', cost)
+
 
 
   def result1(self):
