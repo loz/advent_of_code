@@ -247,52 +247,115 @@ class Puzzle:
       return options
 
     def make_consistent(loc, graph, trail, unresolved):
-      x, y = loc
-      state = graph[loc]
-      for d in range(4):
-        delta = self.DELTAS[d]
-        pair  = self.PAIRS[d]
-        ox, oy = x + delta[0], y + delta[1]
-        oloc = (ox, oy)
-        if oloc not in graph:
-          if state[d] != fb:
-            print('Bad')
-            return False
-        else:
-          ostate = list(graph[oloc])
-          #if loc == (1,1):
-          #  print('Propagate 1,1', statestr(state), 'vs', oloc, ':', statestr(ostate), '@', d, 'vs', pair)
-          if ostate[pair] != state[d]:
-            if state[d] in [fb, rq] and ostate[pair] == un:
-              ostatenew = list(ostate)
-              ostatenew[pair] = state[d]
+      #print('Make:', loc)
+      queue = [(loc, 0)]
+      visited = {}
+      count = 0
+      while queue:
+        qloc, depth = queue.pop()
+        x, y = qloc
+        state = graph[qloc]
+        count += 0
+        visited[qloc] = True
 
-              trail.append((oloc, tuple(ostate)))
-              update(graph, oloc, tuple(ostatenew), unresolved)
-            else:
-              print('Off', statestr(state), 'vs', statestr(ostate), d, 'vs', pair)
-              print('? Propagate', loc, statestr(state), 'vs', oloc, ':', statestr(ostate), '@', d, 'vs', pair)
-              print('Trail:', trail)
-              #raise 'Huh?'
+        for d in range(4):
+
+          delta = self.DELTAS[d]
+          pair  = self.PAIRS[d]
+          ox, oy = x + delta[0], y + delta[1]
+          oloc = (ox, oy)
+
+          if oloc not in graph:
+            if state[d] != fb:
               return False
+          #elif oloc not in visited:
           else:
-            pass
+            ostate = list(graph[oloc])
+            if ostate[pair] != state[d]:
+              if state[d] in [fb, rq] and ostate[pair] == un:
+                #print(' '*depth, 'Prop to:', oloc, statestr(ostate))
+                options = suitable(oloc, graph, ostate)
+                if options:
+                  if len(options) == 1:
+                    ostatenew = options[0]
+                    trail.append((oloc, tuple(ostate)))
+
+                    update(graph, oloc, tuple(ostatenew), unresolved)
+
+                    queue.append((oloc, depth+1))
+                  else:
+                    #print(' '*depth, 'Partial prop', oloc)
+                    ostatenew = list(ostate)
+                    ostatenew[pair] = state[d]
+                    trail.append((oloc, tuple(ostate)))
+                    update(graph, oloc, tuple(ostatenew), unresolved)
+                else:
+                  #Inconsistency
+                  #print(' '*depth, 'I1: <', state[d], 'vs', ostate[pair], '>', statestr(state), ':', statestr(ostate), '@', d, pair)
+                  return False
+              else:
+                #Inconsistency, abort prop
+                #print(' '*depth, 'I2: <', state[d], 'vs', ostate[pair], '>', statestr(state), ':', statestr(ostate), '@', d, pair)
+                return False
+            else:
+              #print(' '*depth, 'No Change:', oloc)
+              pass
+      #print('Worked', count, 'items')
+      #Successfully worked que
       return True
 
     def is_resolved(state):
-      return not any(map(lambda x: x == un, list(state)))
+      rcount = 0
+      fcount = 0
+      for d in list(state):
+        if d == rq:
+          rcount += 1
+        if d == fb:
+          fcount += 1
+      return rcount == 2 and fcount == 2
 
     def update(graph, loc, newstate, unresolved):
       curstate = graph[loc]
       if is_resolved(curstate) and not is_resolved(newstate):
-        unresolved.append(loc)
+        unresolved[loc] = None
       else:
         if is_resolved(newstate) and not is_resolved(curstate):
-          unresolved.remove(loc)
+          unresolved.pop(loc, None)
       graph[loc] = newstate
         
 
-    def apply(graph, trail, path, decisions, unresolved):
+    def nbrs(loc, state):
+      x,y = loc
+      cells = []
+      for d in range(4):
+        if state[d] == rq:
+          delta = self.DELTAS[d]
+          nx, ny = x + delta[0], y + delta[1]
+          cells.append((nx,ny))
+      return cells
+
+    def check_closes_loop(graph, loc, state):
+      visited = {}
+      tovisit = [loc]
+      while tovisit:
+        node = tovisit.pop()
+        visited[node] = True
+        nodestate = graph[node]
+        ncells = nbrs(node, nodestate)
+        for n in ncells:
+          if n in graph:
+            if n not in visited:
+              nstate = graph[n]
+              if is_resolved(nstate):
+                tovisit.append(n)
+              else:
+                #unresolved neighbor == unclosed
+                return False, 0
+          else:
+            return False, 0
+      return True, len(visited)
+
+    def apply(graph, trail, path, decisions, unresolved, target_size):
       if len(decisions) == 0:
         return False
       decision = decisions[-1]
@@ -307,11 +370,20 @@ class Puzzle:
       option = options[nxt]
       
       #print(loc, '->', option, statestr(option), self.MAPPING[option])
-      update(graph, loc, options[nxt], unresolved)
 
+      update(graph, loc, options[nxt], unresolved)
       decisions[-1]['next'] = nxt + 1
       if make_consistent(loc, graph, trail, unresolved):
-        return True
+        did, size = check_closes_loop(graph, loc, options[nxt])
+        if did:
+          #print('Closed Loop', size, 'vs', target_size)
+          #if(size == target_size):
+          #  print(len(unresolved))
+          #  self.display(graph, [], reset=False)
+          #  raise 'Stop'
+          return size == target_size
+        else:
+          return True
       else:
         return False
 
@@ -358,22 +430,27 @@ class Puzzle:
     trail = []
     path = []
     decisions = []
-    unresolved = []
+    unresolved = {}
+    count = 0
     for node in graph:
       if any(map(lambda x: x==un, list(graph[node]))):
-        unresolved.append(node)
+        unresolved[node] = None
 
-    toresolve = unresolved[0]
+    toresolve = next(iter(unresolved), None)
     resolve_loc(graph, toresolve, trail, path, decisions)
     while unresolved:
+      count += 1
       #mpath = list(map(lambda x: x[0], trail))
       #self.display(graph, mpath) #, reset=False)
       #print('')
-      if apply(graph, trail, path, decisions, unresolved):
-        toresolve = find_unresolved(graph)
-        if toresolve:
+      if apply(graph, trail, path, decisions, unresolved, target_len):
+        if unresolved:
+          toresolve = next(iter(unresolved), None)
           resolve_loc(graph, toresolve, trail, path, decisions)
       else:
+        if count % 100000== 0:
+          print('>', len(unresolved), 'unresovled after rollbacks', len(decisions), 'decisions', len(trail), 'trail')
+          count = 0
         if not rollback(graph, trail, path, decisions, unresolved):
           print('No more rollback possible')
           raise 'Stop'
@@ -382,6 +459,67 @@ class Puzzle:
     print('Cost', cost)
 
 
+  def identify_strings(self, graph):
+    def fetch_connection(graph, node):
+      x, y = node
+      state = graph[node]
+      #print(statestr(state))
+      if state not in self.MAPPING:
+        raise 'Unresolved request'
+      found = []
+      for d in range(4):
+        if state[d] == rq:
+          deltas = self.DELTAS[d]
+          ox, oy = x + deltas[0], y + deltas[1]
+          found.append((ox, oy))
+      return tuple(found)
+
+    def walk(graph, nfrom, nto, visited):
+      path = []
+      walkend = nfrom
+      #print('Walk:', nfrom, '->', nto)
+      tovisit = [nto]
+      walking = True
+      node = nto
+      while walking:
+        nstate = graph[node]
+        if nstate not in self.MAPPING or nstate == (fb, fb, fb, fb):
+          walking = False #an end
+        else:
+          visited[node] = True
+          path.append(node)
+          walkend = node
+          a, b = fetch_connection(graph, node)
+          if a not in visited:
+            node = a
+          elif b not in visited:
+            node = b
+          else:
+            walking = False #an end
+      return (walkend, path)
+
+    strings = []
+    #print('Identifying strings')
+    visited = {}
+    for node in graph:
+      if node not in visited:
+        visited[node] = True
+        nstate = graph[node]
+        if nstate in self.MAPPING and nstate != (fb, fb, fb, fb):
+          #print('String From:', node)
+          #left and right are effectively a, b in only two possible connections
+          first, second = fetch_connection(graph, node)
+          #print(node, 'first:', first, 'second:', second)
+          rend, rpath = walk(graph, node, first, visited)
+          lend, lpath  = walk(graph, node, second, visited)
+          string = ((rend, lend), lpath + [node] + rpath)
+          #print(string)
+          strings.append(string)
+        else:
+          #print('Skip', node)
+          pass
+
+    return strings
 
   def result1(self):
     self.resolve()
@@ -397,12 +535,22 @@ class Puzzle:
       #print('*'*20)
       #print(count, 'Edges resolved')
     #self.display(graph, [], reset=False)
-    print('*'*20)
-    loc = (1,2)
-    state = graph[loc]
-    print(loc, state, statestr(state))
+    #print('*'*20)
+    #loc = (1,2)
+    #state = graph[loc]
+    #print(loc, state, statestr(state))
     #return
     target_length = self.calculate_target_length()
+
+    self.display(graph, [], reset=False)
+    strings = self.identify_strings(graph)
+    count = 0
+    for string in strings:
+      print(count, ':', string[0], len(string[1]))
+      count +=1
+    print(count,'Total strings')
+    return
+
     print(ansi.clear_screen(2))
     self.resolve_path(graph, target_length)
     #print(count, 'resolved')
