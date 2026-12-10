@@ -43,6 +43,18 @@ class Puzzle:
     (rq, fb, rq, fb) : 'J'
   }
 
+  BETTERMAPPING = {
+    #up, down, left, right => 
+    (fb, fb, fb, fb) : '╳',
+    (fb, fb, rq, rq) : '─',
+    (rq, rq, fb, fb) : '│',
+
+    (fb, rq, fb, rq) : '┌',
+    (fb, rq, rq, fb) : '┐',
+    (rq, fb, fb, rq) : '└',
+    (rq, fb, rq, fb) : '┘'
+  }
+
   DELTAS = {
     0: ( 0,-1), #up
     1: ( 0, 1), #down
@@ -204,16 +216,18 @@ class Puzzle:
       for x in range(self.w):
         n = graph[(x,y)]
         ch = '.'
+        bch = '.'
         if n in self.MAPPING:
           ch = self.MAPPING[n]
+          bch = self.BETTERMAPPING[n]
         
         base = self.COSTS[ch]
         cost = base * (1 + y + (x*1000))
         time += cost
 
         if (x,y) in path:
-          ch = Fore.GREEN + ch + Fore.RESET
-        line += ch
+          bch = Fore.GREEN + bch + Fore.RESET
+        line += bch
       print(line)
     return time
 
@@ -556,6 +570,7 @@ class Puzzle:
         if oloc in graph:
           od = self.PAIRS[d]
           other = graph[oloc]
+          #TODO: Trigger rejection if inconsistent here
           if other[od] != cell[d] and other[od] == un:
             newother = list(other)
             newother[od] = cell[d]
@@ -700,6 +715,9 @@ class Puzzle:
         tdecisions = []
 
         options = suitable(loc, graph, lstate)
+        if not options:
+          return (False, None)
+          #raise 'No suitable, dead end'
         tdecision = {
           'index': 0,
           'loc': loc,
@@ -803,11 +821,11 @@ class Puzzle:
       (p1, p2), ppath = parent
       (c1, c2), cpath = child
 
-      print('-------')
-      print(e1, e2)
-      print(p1, p2)
-      print(c1, c2)
-      print('-------')
+      #print('-------')
+      #print(e1, e2)
+      #print(p1, p2)
+      #print(c1, c2)
+      #print('-------')
 
       part1 = None
       part2 = None
@@ -822,11 +840,11 @@ class Puzzle:
       if c1[2] == e2:
         part2 = c2
       elif c2[2] == e2:
-        part2 = c2
+        part2 = c1
       else:
         raise 'Not Implemented'
 
-      newpath = ppath + cpath
+      newpath = ppath + [e1, e2] + cpath
       return ((part1, part2), newpath)
 
     def remove_option(options, option):
@@ -866,23 +884,42 @@ class Puzzle:
         decision = decisions[-1]
         index = decision['index']
         rest = decision['options']
+        parent = decision['a']
         child = rest[index]
-        merged = merge_strings(a, child, (e1, e2))
+        merged = merge_strings(parent, child, (e1, e2))
         rest = remove_option(rest, child)
 
-        print('Merged Strings:', result)
-        print('Parent:', a)
-        print('Child:', child)
-        print('Merged:', merged)
+        #print('Merged Strings:', result)
+        #print('Parent:', a)
+        #print('Child:', child)
+        #print('Merged:', merged)
         print('Remaining:', len(rest))
         self.display(graph, merged[1])
         
-        raise 'Applied'
+        #if remaining is empty, we have our loop
+        if len(rest) == 0:
+          raise 'Finished'
+        
+        #TODO: Optimization: Check for any isolated strings, and reject this if so
+
+        #Build new decision from remaining
+        decision = {
+          'a': merged,
+          'options': rest,
+          'index': 0,
+          'marker':  len(trail),
+          'init': 0,
+          'joins': []
+        }
+
+        decisions.append(decision)
       else:
         #print('-'*20, 'PAIRING ROLLBACK', '-' * 20)
         #self.display(graph, [], reset=False)
         #print('-'*55)
-        finished = rollback_choice(graph, trail, decisions)
+        while finished := rollback_choice(graph, trail, decisions):
+          if len(decisions) == 0:
+            raise 'Outa Options'
 
 
   def result1(self):
