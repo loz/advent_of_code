@@ -195,7 +195,7 @@ class Puzzle:
     return resolved
 
 
-  def display(self, graph, path, reset=True):
+  def display(self, graph, path, reset=False):
     time = 0
     if reset:
       print(Cursor.POS(0,0))
@@ -471,10 +471,10 @@ class Puzzle:
         if state[d] == rq:
           deltas = self.DELTAS[d]
           ox, oy = x + deltas[0], y + deltas[1]
-          found.append((ox, oy))
+          found.append(((ox, oy), d))
       return tuple(found)
 
-    def walk(graph, nfrom, nto, visited):
+    def walk(graph, nfrom, nto, conn, visited):
       path = []
       walkend = nfrom
       #print('Walk:', nfrom, '->', nto)
@@ -490,13 +490,15 @@ class Puzzle:
           path.append(node)
           walkend = node
           a, b = fetch_connection(graph, node)
-          if a not in visited:
-            node = a
-          elif b not in visited:
-            node = b
+          if a[0] not in visited:
+            node = a[0]
+            conn = a[1]
+          elif b[0] not in visited:
+            node = b[0]
+            conn = b[1]
           else:
             walking = False #an end
-      return (walkend, path)
+      return ((walkend, conn, node), path)
 
     strings = []
     #print('Identifying strings')
@@ -510,8 +512,8 @@ class Puzzle:
           #left and right are effectively a, b in only two possible connections
           first, second = fetch_connection(graph, node)
           #print(node, 'first:', first, 'second:', second)
-          rend, rpath = walk(graph, node, first, visited)
-          lend, lpath  = walk(graph, node, second, visited)
+          rend, rpath = walk(graph, node, first[0], first[1], visited)
+          lend, lpath  = walk(graph, node, second[0], second[1], visited)
           string = ((rend, lend), lpath + [node] + rpath)
           #print(string)
           strings.append(string)
@@ -520,6 +522,368 @@ class Puzzle:
           pass
 
     return strings
+
+  def join_strings(self, strings, graph):
+    def suitable(loc, graph, state):
+      state
+      options = []
+      for valid in self.MAPPING:
+        if valid == (fb, fb, fb, fb):
+          continue
+        if all(
+          state[d] == valid[d] or state[d] == un for d in range(4)
+        ):
+          options.append(valid)
+      return options
+
+    def string_str(string):
+      ends = string[0]
+      e1, e2 = ends
+      return str(e1[0]) + ':' + str(e2[0])
+
+    def find_out(option, n_in):
+      for d in range(4):
+        if option[d] == rq and d != n_in:
+          return d
+      raise 'Error'
+
+    def propagate_update(graph, trail, loc, changed):
+      x, y = loc
+      cell = graph[loc]
+      for d in changed:
+        delta = self.DELTAS[d]
+        oloc = x + delta[0], y+delta[1]
+        if oloc in graph:
+          od = self.PAIRS[d]
+          other = graph[oloc]
+          if other[od] != cell[d] and other[od] == un:
+            newother = list(other)
+            newother[od] = cell[d]
+            update(graph, trail, oloc, tuple(newother))
+            #print('Change', loc, ':', oloc, '->', other, cell, ':', od, '->', d, '(', other[od], cell[d], ')')
+            #self.display(graph, [], reset=False)
+            #raise 'Stop'
+
+
+
+    def update(graph, trail, loc, newstate):
+      oldstate = graph[loc]
+      changed = []
+      for d in range(4):
+        if oldstate[d] != newstate[d]:
+          changed.append(d)
+      trail.append((loc, oldstate))
+      graph[loc] = newstate
+      #print('Update', loc, ':', oldstate, '->', newstate, '->', self.MAPPING[newstate], changed)
+      propagate_update(graph, trail, loc, changed)
+
+    def rollback(graph, trail, marker):
+      while len(trail) > marker:
+        loc, ogstate  = trail.pop()
+        #print('R:', loc, '->', ogstate)
+        graph[loc] = ogstate
+
+    def conflicts(loc, state, invalids):
+      if state in self.MAPPING:
+        return "state"
+      elif loc in invalids:
+        return "collision with unbound"
+      return False
+
+    def rollback_choice(graph, trail, decisions):
+      decision = decisions[-1]
+      marker = decision['marker']
+      options = decision['options']
+      decision['index'] += 1
+      index = decision['index']
+ 
+      rollback(graph, trail, marker)
+
+      if index == len(options):
+        decisions.pop()
+        return True
+      else:
+        return False
+
+    def apply_trace(graph, trail, decisions, target, invalids):
+      decision = decisions[-1]
+      index = decision['index']
+      loc = decision['loc']
+      via = decision['via']
+      option = decision['options'][index]
+      cur = graph[loc]
+      out = find_out(option, via)
+      #print('Apply Trace', loc, statestr(cur), '->', statestr(option), ':', via)
+      
+      if loc not in graph:
+        raise 'Invalid Ask'
+
+      if loc == target:
+        print('This One?')
+        raise 'Trace Success'
+      
+      update(graph, trail, loc, option)
+      x, y = loc
+      delta = self.DELTAS[out]
+      nx, ny = x + delta[0], y+delta[1]
+      newloc = (nx, ny)
+      newstate = graph[newloc]
+
+      if newloc == target:
+        #print('That One?')
+        options = suitable(newloc, graph, newstate)
+        #print(options)
+        update(graph, trail, newloc, options[0])
+        #self.display(graph, [target], reset=False)
+        #raise 'Trace Success'
+        return (True, True)
+
+      if (c := conflicts(newloc, newstate, invalids)):
+        #print('Conflict:', c)
+        return (False, False)
+
+      options = suitable(newloc, graph, newstate)
+      while len(options) == 1:
+        newoption = options[0]
+        update(graph, trail, newloc, newoption)
+        x, y = newloc
+        out = find_out(newoption, out)
+        delta = self.DELTAS[out]
+        nx, ny = x + delta[0], y + delta[1]
+        newloc = (nx, ny)
+        newstate = graph[newloc]
+
+        if newloc == target:
+          raise 'Trace Success'
+
+        if (c := conflicts(newloc, newstate, invalids)):
+          #print('Conflict:', c)
+          return (False, False)
+
+        if newloc not in graph:
+          #print('*'*20, 'Invalid Ask', '*'*20)
+          #self.display(graph, [], reset=False)
+          raise 'Invalid Ask'
+        else:
+          options = suitable(newloc, graph, newstate)
+      if options == []:
+        raise 'Fail'
+      else:
+        bdecision = {
+          'index': 0,
+          'loc': newloc,
+          'via': self.PAIRS[out],
+          'marker': len(trail),
+          'options': options
+        }
+        #print('New Decision:', bdecision)
+        decisions.append(bdecision)
+        return (True, False)
+
+
+    def apply_join(graph, trail, decisions):
+      #print('AJ:', len(decisions))
+      decision = decisions[-1]
+      index = decision['index']
+      align = decision['options'][index]
+      start, end = align
+      invalids = decision['invalid']
+      loc = start[2]
+      via = start[1]
+      begin = start[2]
+      target = end[2]
+      lstate = graph[loc]
+      doinit = decision['init']
+      if doinit == index:
+        decisions[-1]['init'] += 1
+        #Build options for traversal
+        tdecisions = []
+
+        options = suitable(loc, graph, lstate)
+        tdecision = {
+          'index': 0,
+          'loc': loc,
+          'via': self.PAIRS[via],
+          'marker': len(trail),
+          'options': options
+        }
+        tdecisions.append(tdecision)
+        decisions[-1]['paths'] = tdecisions
+
+      paths = decision['paths']
+      #print('Apply Join:', loc, '->', target, statestr(lstate))
+
+
+      finished = False
+      while not finished:
+        success, finished = apply_trace(graph, trail, paths, target, invalids)
+        while success and not finished:
+          success, finished = apply_trace(graph, trail, paths, target, invalids)
+
+        if success:
+          head = decisions[-1]
+          #print('-'*20, 'FOUND PATH', '-' * 20)
+          #self.display(graph, [], reset=False)
+          #print('-'*55)
+          index = head['index']
+          option = head['options'][index]
+          #print(index, option, begin, target)
+          merge = (option, begin, target)
+          return (True, merge)
+        else:
+          #print('-'*20, 'TRACE ROLLBACK', '-' * 20)
+          #self.display(graph, [], reset=False)
+          #print('-'*55)
+          finished = rollback_choice(graph, trail, paths)
+
+      return (False, None)
+
+
+      
+    
+    def apply_string_decision(graph, decisions, trail):
+      decision = decisions[-1]
+      #print('Apply:', decision)
+      index = decision['index']
+      doinit = decision['init']
+      a = decision['a']
+      if doinit == index:
+        #We are initted up to this index
+        decisions[-1]['init'] += 1
+        jdecisions = []
+
+        options = decision['options']
+        b = options[index]
+
+        invalids = {}
+        for i in range(len(options)):
+          if i != index:
+            string = options[i]
+            ends = string[0]
+            e1, e2 = ends
+            #the unresolved linking cells
+            invalids[e1[2]] = True
+            invalids[e2[2]] = True
+
+        aends = a[0]
+        bends = b[0]
+        choices = [
+          (aends[0], bends[0]),
+          (aends[0], bends[1]),
+          (aends[1], bends[0]),
+          (aends[1], bends[1])
+        ]
+        jdecision = {
+          'init': 0, 
+          'index': 0,
+          'options': choices,
+          'marker': len(trail),
+          'invalid': invalids,
+        }
+        jdecisions.append(jdecision)
+        decisions[-1]['joins'] = jdecisions
+
+      joins = decision['joins']
+      finished = False
+      while not finished:
+        #print('Apply:', string_str(a), '->', string_str(b), joins)
+        success, result = apply_join(graph, trail, joins)
+        if success:
+          return (success, result)
+        else:
+          #print('-'*20, 'JOIN ROLLBACK', '-' * 20)
+          #self.display(graph, [], reset=False)
+          #print('-'*55)
+          finished = rollback_choice(graph, trail, joins)
+
+      return (False, None)
+
+    def merge_strings(parent, child, using):
+      e1, e2 = using
+      (p1, p2), ppath = parent
+      (c1, c2), cpath = child
+
+      print('-------')
+      print(e1, e2)
+      print(p1, p2)
+      print(c1, c2)
+      print('-------')
+
+      part1 = None
+      part2 = None
+
+      if p1[2] == e1:
+        part1 = p2
+      elif p2[2] == e1:
+        part1 = p1
+      else:
+        raise 'Not Implemented'
+
+      if c1[2] == e2:
+        part2 = c2
+      elif c2[2] == e2:
+        part2 = c2
+      else:
+        raise 'Not Implemented'
+
+      newpath = ppath + cpath
+      return ((part1, part2), newpath)
+
+    def remove_option(options, option):
+      newoptions = []
+      for o in options:
+        if option != o:
+          newoptions.append(o)
+
+      return newoptions
+
+    print('*'*20 + 'join_strings' + '*'*20)
+    self.display(graph, [])
+    strings.sort(key=lambda s: len(s[1]), reverse=True)
+    a = strings[0]
+    rest = strings[1:]
+    print('Building String from:', a)
+    print('Remaining:', len(rest))
+
+    trail = []
+    decisions = []
+    
+    decision = {
+      'a': a,
+      'options': rest,
+      'index': 0,
+      'marker':  0,
+      'init': 0,
+      'joins': []
+    }
+
+    decisions.append(decision)
+    finished = False
+    while not finished:
+      success, result = apply_string_decision(graph, decisions, trail)
+      if success:
+        _, e1, e2 = result
+        decision = decisions[-1]
+        index = decision['index']
+        rest = decision['options']
+        child = rest[index]
+        merged = merge_strings(a, child, (e1, e2))
+        rest = remove_option(rest, child)
+
+        print('Merged Strings:', result)
+        print('Parent:', a)
+        print('Child:', child)
+        print('Merged:', merged)
+        print('Remaining:', len(rest))
+        self.display(graph, merged[1])
+        
+        raise 'Applied'
+      else:
+        #print('-'*20, 'PAIRING ROLLBACK', '-' * 20)
+        #self.display(graph, [], reset=False)
+        #print('-'*55)
+        finished = rollback_choice(graph, trail, decisions)
+
 
   def result1(self):
     self.resolve()
@@ -542,17 +906,20 @@ class Puzzle:
     #return
     target_length = self.calculate_target_length()
 
-    self.display(graph, [], reset=False)
+    #self.display(graph, [], reset=False)
     strings = self.identify_strings(graph)
     count = 0
     for string in strings:
-      print(count, ':', string[0], len(string[1]))
+      #print(count, ':', string[0], len(string[1]))
+      #ends = string[0]
+      #loc, d, loc_r = ends[0]
+      #print(loc, statestr(graph[loc]), d)
       count +=1
-    print(count,'Total strings')
-    return
+    #print(count,'Total strings')
+    self.join_strings(strings, graph)
 
-    print(ansi.clear_screen(2))
-    self.resolve_path(graph, target_length)
+    #print(ansi.clear_screen(2))
+    #self.resolve_path(graph, target_length)
     #print(count, 'resolved')
 
 if __name__ == '__main__':
