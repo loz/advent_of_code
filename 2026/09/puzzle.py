@@ -5,6 +5,10 @@ fb = 0
 rq = 1
 un = 3
 
+CONTINUE = 0
+SUCCESS = 1
+DEADEND = 3
+
 STATEMAP = {
   fb: 'fb',
   rq: 'rq',
@@ -579,8 +583,6 @@ class Puzzle:
             #self.display(graph, [], reset=False)
             #raise 'Stop'
 
-
-
     def update(graph, trail, loc, newstate):
       oldstate = graph[loc]
       changed = []
@@ -620,12 +622,19 @@ class Puzzle:
       else:
         return False
 
-    def apply_trace(graph, trail, decisions, target, invalids):
+    def apply_trace(graph, trail, decisions):
       decision = decisions[-1]
       index = decision['index']
       loc = decision['loc']
       via = decision['via']
       option = decision['options'][index]
+      target = decision['target']
+      invalids = decision['invalids']
+      search_start = decision['search_start']
+      strings_parent = decision['strings_parent']
+      strings_child = decision['strings_child']
+      strings_rest = decision['strings_rest']
+
       cur = graph[loc]
       out = find_out(option, via)
       #print('Apply Trace', loc, statestr(cur), '->', statestr(option), ':', via)
@@ -651,11 +660,18 @@ class Puzzle:
         update(graph, trail, newloc, options[0])
         #self.display(graph, [target], reset=False)
         #raise 'Trace Success'
-        return (True, True)
+        payload = {
+          'parent': strings_parent,
+          'child': strings_child,
+          'rest': strings_rest,
+          'start_cell': search_start,
+          'end_cell': target
+        }
+        return (SUCCESS, payload)
 
       if (c := conflicts(newloc, newstate, invalids)):
         #print('Conflict:', c)
-        return (False, False)
+        return (DEADEND, False)
 
       options = suitable(newloc, graph, newstate)
       while len(options) == 1:
@@ -673,7 +689,7 @@ class Puzzle:
 
         if (c := conflicts(newloc, newstate, invalids)):
           #print('Conflict:', c)
-          return (False, False)
+          return (DEADEND, False)
 
         if newloc not in graph:
           #print('*'*20, 'Invalid Ask', '*'*20)
@@ -685,19 +701,22 @@ class Puzzle:
         raise 'Fail'
       else:
         bdecision = {
+          'type': "trace",
           'index': 0,
           'loc': newloc,
           'via': self.PAIRS[out],
           'marker': len(trail),
-          'options': options
+          'options': options,
+          "search_start": search_start,
+          'strings_parent': strings_parent,
+          'strings_child': strings_child,
+          'strings_rest': strings_rest
         }
         #print('New Decision:', bdecision)
         decisions.append(bdecision)
-        return (True, False)
-
+        return (CONTINUE, None)
 
     def apply_join(graph, trail, decisions):
-      #print('AJ:', len(decisions))
       decision = decisions[-1]
       index = decision['index']
       align = decision['options'][index]
@@ -709,6 +728,11 @@ class Puzzle:
       target = end[2]
       lstate = graph[loc]
       doinit = decision['init']
+      strings_parent = decision['strings_parent']
+      strings_child = decision['strings_child']
+      strings_rest = decision['strings_rest']
+
+
       if doinit == index:
         decisions[-1]['init'] += 1
         #Build options for traversal
@@ -716,27 +740,33 @@ class Puzzle:
 
         options = suitable(loc, graph, lstate)
         if not options:
-          return (False, None)
+          return (DEADEND, None)
           #raise 'No suitable, dead end'
         tdecision = {
+          'type': 'trace',
           'index': 0,
           'loc': loc,
           'via': self.PAIRS[via],
           'marker': len(trail),
-          'options': options
+          'options': options,
+          'invalids': invalids,
+          'target': target,
+          'search_start': loc,
+          'strings_parent': strings_parent,
+          'strings_child': strings_child,
+          'strings_rest': strings_rest,
         }
-        tdecisions.append(tdecision)
-        decisions[-1]['paths'] = tdecisions
+        decisions.append(tdecision)
+        return (CONTINUE, None)
+      else:
+        raise 'What now?'
 
-      paths = decision['paths']
-      #print('Apply Join:', loc, '->', target, statestr(lstate))
-
-
+      """
       finished = False
       while not finished:
-        success, finished = apply_trace(graph, trail, paths, target, invalids)
+        success, finished = apply_decision(graph, trail, decisions)
         while success and not finished:
-          success, finished = apply_trace(graph, trail, paths, target, invalids)
+          success, finished = apply_decision(graph, trail, decisions)
 
         if success:
           head = decisions[-1]
@@ -746,32 +776,35 @@ class Puzzle:
           index = head['index']
           option = head['options'][index]
           #print(index, option, begin, target)
-          merge = (option, begin, target)
-          return (True, merge)
+          join_result = {
+            'merge': option,
+            'start': start,
+            'end': end,
+            'start_cell': begin,
+            'end_cell': target
+          }
+          return (True, join_result)
         else:
           #print('-'*20, 'TRACE ROLLBACK', '-' * 20)
           #self.display(graph, [], reset=False)
           #print('-'*55)
-          finished = rollback_choice(graph, trail, paths)
-
-      return (False, None)
-
-
+          finished = rollback_choice(graph, trail, decisions)
       
+      return (False, None)
+      """
     
-    def apply_string_decision(graph, decisions, trail):
+    def apply_string_decision(graph, trail, decisions):
       decision = decisions[-1]
       #print('Apply:', decision)
       index = decision['index']
       doinit = decision['init']
+      options = decision['options']
       a = decision['a']
+      b = options[index]
       if doinit == index:
         #We are initted up to this index
         decisions[-1]['init'] += 1
         jdecisions = []
-
-        options = decision['options']
-        b = options[index]
 
         invalids = {}
         for i in range(len(options)):
@@ -792,40 +825,56 @@ class Puzzle:
           (aends[1], bends[1])
         ]
         jdecision = {
+          'type': 'join',
           'init': 0, 
           'index': 0,
           'options': choices,
           'marker': len(trail),
           'invalid': invalids,
+          'strings_parent': a,
+          'strings_child': b,
+          'strings_rest': options
         }
-        jdecisions.append(jdecision)
-        decisions[-1]['joins'] = jdecisions
+        decisions.append(jdecision)
+        return (CONTINUE, None)
+      else:
+        raise 'What here?'
 
-      joins = decision['joins']
+      """
       finished = False
       while not finished:
-        #print('Apply:', string_str(a), '->', string_str(b), joins)
-        success, result = apply_join(graph, trail, joins)
+        success, result = apply_decision(graph, trail, decisions)
         if success:
+          result['parent'] = a
+          result['child'] = b
+          result['options'] = options
           return (success, result)
         else:
           #print('-'*20, 'JOIN ROLLBACK', '-' * 20)
           #self.display(graph, [], reset=False)
           #print('-'*55)
-          finished = rollback_choice(graph, trail, joins)
+          finished = rollback_choice(graph, trail, decisions)
 
       return (False, None)
+      """
+
+    def apply_decision(graph, trail, decisions):
+      decision = decisions[-1]
+      dtype = decision['type']
+      if dtype == 'string':
+        return apply_string_decision(graph, trail, decisions)
+      elif dtype == 'join':
+        return apply_join(graph, trail, decisions)
+      elif dtype == 'trace':
+        return apply_trace(graph, trail, decisions)
+      else:
+        print(dtype)
+        raise 'Not Implemented'
 
     def merge_strings(parent, child, using):
       e1, e2 = using
       (p1, p2), ppath = parent
       (c1, c2), cpath = child
-
-      #print('-------')
-      #print(e1, e2)
-      #print(p1, p2)
-      #print(c1, c2)
-      #print('-------')
 
       part1 = None
       part2 = None
@@ -867,32 +916,36 @@ class Puzzle:
     decisions = []
     
     decision = {
+      'type': 'string',
       'a': a,
       'options': rest,
       'index': 0,
       'marker':  0,
       'init': 0,
-      'joins': []
     }
 
     decisions.append(decision)
     finished = False
     while not finished:
-      success, result = apply_string_decision(graph, decisions, trail)
-      if success:
-        _, e1, e2 = result
-        decision = decisions[-1]
-        index = decision['index']
-        rest = decision['options']
-        parent = decision['a']
-        child = rest[index]
-        merged = merge_strings(parent, child, (e1, e2))
-        rest = remove_option(rest, child)
+      outcome, result = apply_decision(graph, trail, decisions)
+      if outcome == SUCCESS:
+        #print('Result:')
 
-        #print('Merged Strings:', result)
-        #print('Parent:', a)
-        #print('Child:', child)
-        #print('Merged:', merged)
+        parent = result['parent']
+        child = result['child']
+        options = result['rest']
+        rest = remove_option(options, child)
+        start_cell = result['start_cell']
+        end_cell = result['end_cell']
+
+        #print('Parent', parent)
+        #print('Child', child)
+        #print('Rest', rest)
+        #print('start', start_cell)
+        #print('end', end_cell)
+
+        merged = merge_strings(parent, child, (start_cell, end_cell))
+
         print('Remaining:', len(rest))
         self.display(graph, merged[1])
         
@@ -904,22 +957,25 @@ class Puzzle:
 
         #Build new decision from remaining
         decision = {
+          'type': 'string',
           'a': merged,
           'options': rest,
           'index': 0,
           'marker':  len(trail),
           'init': 0,
-          'joins': []
         }
-
         decisions.append(decision)
-      else:
+      elif outcome == CONTINUE:
+        pass
+      elif outcome == DEADEND:
         #print('-'*20, 'PAIRING ROLLBACK', '-' * 20)
         #self.display(graph, [], reset=False)
         #print('-'*55)
         while finished := rollback_choice(graph, trail, decisions):
           if len(decisions) == 0:
             raise 'Outa Options'
+      else:
+        raise 'Invalide outcome'
 
 
   def result1(self):
