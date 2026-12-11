@@ -132,36 +132,34 @@ class Puzzle:
 
   def gen_intervals(self):
 
+    def apply_op(interval, val, op):
+      (lwr, upr), count = interval
+
+      if op == '+':
+        return ((lwr + val, upr + val), count)
+      else:
+        return ((val - upr + 1, val - lwr + 1) , count)
+
     def map_comparitor(interval, val, op, cond):
       mapped = []
-      (lwr, upr), (sgn, offset) = interval
+      (lwr, upr), count = interval
       cvalue, cop = cond
-
-      if sgn == 1:
-        threshold = cvalue - offset
-        n_cop = cop
+      
+      if cop == '<': 
+        t = ( (lwr, min(upr, cvalue)), count )
+        f = ( (max(lwr, cvalue), upr), count )
       else:
-        threshold = offset - cvalue
-        n_cop = '>' if cop == '<' else '<'
+        f = ( (lwr, min(upr, cvalue+1)), count )
+        t = ( (max(lwr, cvalue+1), upr), count )
       
-      
-      if n_cop == '>':
-        threshold = threshold + 1
-        f = (lwr, min(upr, threshold))
-        t = (max(lwr, threshold), upr)
-      else:
-        t = (lwr, min(upr, threshold))
-        f = (max(lwr, threshold), upr)
+      if t[0][0] < t[0][1]:
+        t = apply_op(t, val, op)
+        mapped.append(t)
 
-      if f[0] < f[1]:
-        mapped.append( (f, (sgn, offset)) )
       
-      if t[0] < t[1]:
-        if op == '+':
-           mapped.append( (t, (sgn, offset + val)) )
-        else:
-           mapped.append( (t, (-1*sgn, val - offset)) )
-
+      if f[0][0] < f[0][1]:
+        mapped.append(f)
+        
       return mapped
 
     def map_intervals(intervals, instruction):
@@ -175,41 +173,55 @@ class Puzzle:
             mapped.append(n)
       else:
         for interval in intervals:
-          (lwr, upr), (sgn, offset) = interval
-          if op == '+':
-            mapped.append( ((lwr, upr), (sgn, offset + val)) )
-          else:
-            mapped.append( ((lwr, upr), (-1*sgn, val - offset)) )
+          newi = apply_op(interval, val, op)
+          mapped.append(newi)
       return mapped
 
     def compact(intervals):
       print('*'*10, 'compact')
       intervals = sorted(
-        set(intervals),
-        key=lambda p: (p[1][0], p[1][1], p[0][0])
+        intervals, 
+        key=lambda x: x[0]
       )
-      compacted = []
-      for i in intervals:
-        if compacted:
-          (lwr, upr), transform = i
-          (plwr, pupr), ptransform = compacted[-1]
-          if transform == ptransform and lwr <= pupr:
-            merged = ( (plwr, max(pupr, upr)), transform )
-            compacted[-1] = merged
-          else:
-            compacted.append(i)
-        else:
-          compacted.append(i)
+      n_inf = float("-inf")
+      p_inf = float("inf")
 
-      return compacted
+      events = {}
+      count = 0
+
+      for i in intervals:
+        (lwr, upr), icount= i
+        if lwr == n_inf:
+          count += icount
+        else:
+          ecount = events.get(lwr, 0) + icount
+          events[lwr] = ecount
+
+        if upr != p_inf:
+          ecount = events.get(upr, 0) - icount
+          events[upr] = ecount
+      events[p_inf] = events.get(p_inf, 0)
+      
+      intervals = []
+      keys = sorted(events)
+      prev = n_inf
+      for curr in keys:
+        interval = ( (prev, curr), count )
+        if prev < curr  and count > 0:
+          intervals.append(interval)
+        count += events[curr]
+        prev = curr
+      return intervals
 
     interval = (float("-inf"), float("+inf"))
-    iresult = (1, 0)
 
-    intervals = [(interval, iresult)]
+    intervals = [(interval, 1)]
+
     icount = len(self.instructions)
     for i in range(icount):
       instruction = self.instructions[i]
+      ilen = len(intervals)
+
       print(i+1, 'of', icount, ':', instruction, len(intervals))
       intervals = map_intervals(intervals, instruction)
       intervals = compact(intervals)
@@ -218,12 +230,12 @@ class Puzzle:
   def interval_execute(self, n):
     intervals = self.gen_intervals()
     print(len(intervals), 'intervals')
+    #raise 'Stop'
     values = {}
     for i in intervals:
-      (lwr, upr), (sgn, offset) = i
-      v = (n - offset) // sgn
-      if v >= lwr and v<upr:
-        values[v] = True
+      (lwr, upr), count = i
+      if n >= lwr and n < upr:
+        print(n,':>', count, i)
     return(len(values))
 
   def result1(self):
