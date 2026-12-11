@@ -207,7 +207,7 @@ class Puzzle:
               newstate.append(state[d])
           else:
             newstate.append(state[d])
-      graph[node] = tuple(newstate)
+      graph[node] = self.finalise_state(newstate)
     return resolved
 
 
@@ -1027,6 +1027,68 @@ class Puzzle:
       else:
         raise 'Invalide outcome'
 
+  def finalise_state(self, state):
+    fb_count = 0
+    rq_count = 0
+    uns = []
+    for d in range(4):
+      if state[d] == fb:
+        fb_count += 1
+      elif state[d] == rq:
+        rq_count += 1
+      else:
+        uns.append(d)
+    
+    if fb_count == 2 and rq_count != 2:
+      for u in uns:
+        state[u] = rq
+    elif rq_count == 2 and fb_count != 2:
+      for u in uns:
+        state[u] = fb
+    return tuple(state)
+
+  def resolve_loop_closures(self, strings, graph):
+    def resolve_state(state, connid, newconn):
+      newstate = list(state)
+      newstate[connid] = newconn
+      return self.finalise_state(newstate)
+
+    def reject_looping(a, b, graph):
+      #print('Protect', a, b)
+      ashape = graph[a]
+      ax, ay = a
+      for d in range(4):
+        deltas = self.DELTAS[d]
+        oloc = (ax + deltas[0], ay + deltas[1])
+        if oloc == b:
+          bd = self.PAIRS[d]
+          bshape = graph[b]
+          #print('Protecting:', statestr(ashape), ':', statestr(bshape), d, '->', bd, 'forbidden')
+          ashape = resolve_state(ashape, d, fb)
+          bshape = resolve_state(bshape, bd, fb)
+          graph[a] = ashape
+          graph[b] = bshape
+          #print('=>', statestr(ashape), ':', statestr(bshape))
+        
+    resolved = 0
+    for string in strings:
+      edges = string[0]
+      outa = edges[0][2]
+      outb = edges[1][2]
+      #print('Outs:', outa, outb)
+      ax, ay = outa
+      bx, by = outb
+
+      if ax == bx:
+        if abs(ay-by) == 1:
+          reject_looping(outa, outb, graph)
+          resolved += 1
+      elif ay == by:
+        if abs(ax-bx) == 1:
+          reject_looping(outa, outb, graph)
+          resolved += 1
+    print('Loops Avoided:', resolved)
+    return resolved
 
   def result1(self):
     self.resolve()
@@ -1039,31 +1101,28 @@ class Puzzle:
     count = -1
     while count != 0:
       count = self.resolve_edges(graph)
-      #print('*'*20)
-      #print(count, 'Edges resolved')
-    #self.display(graph, [], reset=False)
-    #print('*'*20)
-    #loc = (1,2)
-    #state = graph[loc]
-    #print(loc, state, statestr(state))
-    #return
     target_length = self.calculate_target_length()
 
-    #self.display(graph, [], reset=False)
     strings = self.identify_strings(graph)
-    count = 0
-    for string in strings:
-      #print(count, ':', string[0], len(string[1]))
-      #ends = string[0]
-      #loc, d, loc_r = ends[0]
-      #print(loc, statestr(graph[loc]), d)
-      count +=1
-    #print(count,'Total strings')
-    self.join_strings(strings, graph)
 
-    #print(ansi.clear_screen(2))
-    #self.resolve_path(graph, target_length)
-    #print(count, 'resolved')
+    print('*'*20)
+    self.display(graph, [])
+    
+    count = -1
+    cost = 0
+    while count != 0:
+      count = self.resolve_loop_closures(strings, graph)
+      print('*'*20)
+      cost = self.display(graph, [])
+      if count > 0:
+        ecount = -1
+        while ecount != 0:
+          ecount = self.resolve_edges(graph)
+          count
+        strings = self.identify_strings(graph)
+
+    print('Cost:', cost)
+
 
 if __name__ == '__main__':
   puz = Puzzle()
