@@ -515,6 +515,12 @@ class Puzzle:
             node = b[0]
             conn = b[1]
           else:
+            #conn is from last node
+            other = self.PAIRS[conn]
+            if a[1] == other:
+              node = a[0]
+            else:
+              node = b[0]
             walking = False #an end
       return ((walkend, conn, node), path)
 
@@ -522,22 +528,24 @@ class Puzzle:
     #print('Identifying strings')
     visited = {}
     for node in graph:
-      if node not in visited:
+      if node in visited:
+        continue
+
+      nstate = graph[node]
+      if nstate in self.MAPPING and nstate != (fb, fb, fb, fb):
         visited[node] = True
-        nstate = graph[node]
-        if nstate in self.MAPPING and nstate != (fb, fb, fb, fb):
-          #print('String From:', node)
-          #left and right are effectively a, b in only two possible connections
-          first, second = fetch_connection(graph, node)
-          #print(node, 'first:', first, 'second:', second)
-          rend, rpath = walk(graph, node, first[0], first[1], visited)
-          lend, lpath  = walk(graph, node, second[0], second[1], visited)
-          string = ((rend, lend), lpath + [node] + rpath)
-          #print(string)
-          strings.append(string)
-        else:
-          #print('Skip', node)
-          pass
+        #print('String From:', node)
+        #left and right are effectively a, b in only two possible connections
+        first, second = fetch_connection(graph, node)
+        #print(node, 'first:', first, 'second:', second)
+        rend, rpath = walk(graph, node, first[0], first[1], visited)
+        lend, lpath  = walk(graph, node, second[0], second[1], visited)
+        string = ((rend, lend), lpath + [node] + rpath)
+        #print(string)
+        strings.append(string)
+      else:
+        #print('Skip', node)
+        pass
 
     return strings
 
@@ -600,11 +608,22 @@ class Puzzle:
         #print('R:', loc, '->', ogstate)
         graph[loc] = ogstate
 
-    def conflicts(loc, state, invalids):
-      if state in self.MAPPING:
-        return "state"
-      elif loc in invalids:
+    def conflicts(loc, state, graph, invalids):
+      if loc in invalids:
         return "collision with unbound"
+
+      x, y = loc
+      for d in range(4):
+        delta = self.DELTAS[d]
+        od = self.PAIRS[d]
+        oloc = (x + delta[0], y+delta[1])
+        if oloc not in graph:
+          if state[d] != fb:
+            return "inconsistent"
+        else:
+          other = graph[oloc]
+          if other[od] != state[d] and other[od] != un:
+            return "inconsistent"
       return False
 
     def rollback_choice(graph, trail, decisions):
@@ -630,12 +649,13 @@ class Puzzle:
       option = decision['options'][index]
       target = decision['target']
       invalids = decision['invalids']
+      trace_path = decision['trace_path']
       search_start = decision['search_start']
       strings_parent = decision['strings_parent']
       strings_child = decision['strings_child']
       strings_rest = decision['strings_rest']
 
-      cur = graph[loc]
+      curstate = graph[loc]
       out = find_out(option, via)
       #print('Apply Trace', loc, statestr(cur), '->', statestr(option), ':', via)
       
@@ -643,8 +663,20 @@ class Puzzle:
         raise 'Invalid Ask'
 
       if loc == target:
-        print('This One?')
-        raise 'Trace Success'
+
+        options = suitable(loc, graph, curstate)
+        if len(options) != 1:
+          raise 'Invalid State'
+        update(graph, trail, loc, options[0])
+        payload = {
+          'parent': strings_parent,
+          'child': strings_child,
+          'rest': strings_rest,
+          'start_cell': search_start,
+          'end_cell': target,
+          'trace_path': trace_path + [loc],
+        }
+        return (SUCCESS, payload)
       
       update(graph, trail, loc, option)
       x, y = loc
@@ -656,6 +688,8 @@ class Puzzle:
       if newloc == target:
         #print('That One?')
         options = suitable(newloc, graph, newstate)
+        if len(options) != 1:
+          raise 'Invalid State'
         #print(options)
         update(graph, trail, newloc, options[0])
         #self.display(graph, [target], reset=False)
@@ -665,11 +699,15 @@ class Puzzle:
           'child': strings_child,
           'rest': strings_rest,
           'start_cell': search_start,
-          'end_cell': target
+          'end_cell': target,
+          'trace_path': trace_path + [loc, newloc],
         }
         return (SUCCESS, payload)
 
-      if (c := conflicts(newloc, newstate, invalids)):
+      if newloc in trace_path:
+        return (DEADEND, False)
+
+      if (c := conflicts(newloc, newstate, graph, invalids)):
         #print('Conflict:', c)
         return (DEADEND, False)
 
@@ -678,16 +716,31 @@ class Puzzle:
         newoption = options[0]
         update(graph, trail, newloc, newoption)
         x, y = newloc
+        trace_path += [newloc]
+
         out = find_out(newoption, out)
         delta = self.DELTAS[out]
         nx, ny = x + delta[0], y + delta[1]
         newloc = (nx, ny)
         newstate = graph[newloc]
 
-        if newloc == target:
-          raise 'Trace Success'
+        if newloc in trace_path:
+          return (DEADEND, False)
 
-        if (c := conflicts(newloc, newstate, invalids)):
+        if newloc == target:
+          options = suitable(newloc, graph, newstate)
+          update(graph, trail, newloc, options[0])
+          payload = {
+            'parent': strings_parent,
+            'child': strings_child,
+            'rest': strings_rest,
+            'start_cell': search_start,
+            'end_cell': target,
+            'trace_path': trace_path + [newloc],
+          }
+          return (SUCCESS, payload)
+
+        if (c := conflicts(newloc, newstate, graph, invalids)):
           #print('Conflict:', c)
           return (DEADEND, False)
 
@@ -698,15 +751,18 @@ class Puzzle:
         else:
           options = suitable(newloc, graph, newstate)
       if options == []:
-        raise 'Fail'
+        return (DEADEND, False)
       else:
         bdecision = {
-          'type': "trace",
+          'type': 'trace',
           'index': 0,
           'loc': newloc,
           'via': self.PAIRS[out],
           'marker': len(trail),
           'options': options,
+          'invalids': invalids,
+          'target': target,
+          'trace_path': trace_path + [loc],
           "search_start": search_start,
           'strings_parent': strings_parent,
           'strings_child': strings_child,
@@ -751,6 +807,7 @@ class Puzzle:
           'options': options,
           'invalids': invalids,
           'target': target,
+          'trace_path': [],
           'search_start': loc,
           'strings_parent': strings_parent,
           'strings_child': strings_child,
@@ -760,38 +817,6 @@ class Puzzle:
         return (CONTINUE, None)
       else:
         raise 'What now?'
-
-      """
-      finished = False
-      while not finished:
-        success, finished = apply_decision(graph, trail, decisions)
-        while success and not finished:
-          success, finished = apply_decision(graph, trail, decisions)
-
-        if success:
-          head = decisions[-1]
-          #print('-'*20, 'FOUND PATH', '-' * 20)
-          #self.display(graph, [], reset=False)
-          #print('-'*55)
-          index = head['index']
-          option = head['options'][index]
-          #print(index, option, begin, target)
-          join_result = {
-            'merge': option,
-            'start': start,
-            'end': end,
-            'start_cell': begin,
-            'end_cell': target
-          }
-          return (True, join_result)
-        else:
-          #print('-'*20, 'TRACE ROLLBACK', '-' * 20)
-          #self.display(graph, [], reset=False)
-          #print('-'*55)
-          finished = rollback_choice(graph, trail, decisions)
-      
-      return (False, None)
-      """
     
     def apply_string_decision(graph, trail, decisions):
       decision = decisions[-1]
@@ -840,24 +865,6 @@ class Puzzle:
       else:
         raise 'What here?'
 
-      """
-      finished = False
-      while not finished:
-        success, result = apply_decision(graph, trail, decisions)
-        if success:
-          result['parent'] = a
-          result['child'] = b
-          result['options'] = options
-          return (success, result)
-        else:
-          #print('-'*20, 'JOIN ROLLBACK', '-' * 20)
-          #self.display(graph, [], reset=False)
-          #print('-'*55)
-          finished = rollback_choice(graph, trail, decisions)
-
-      return (False, None)
-      """
-
     def apply_decision(graph, trail, decisions):
       decision = decisions[-1]
       dtype = decision['type']
@@ -871,7 +878,7 @@ class Puzzle:
         print(dtype)
         raise 'Not Implemented'
 
-    def merge_strings(parent, child, using):
+    def merge_strings(parent, child, path, using):
       e1, e2 = using
       (p1, p2), ppath = parent
       (c1, c2), cpath = child
@@ -893,7 +900,7 @@ class Puzzle:
       else:
         raise 'Not Implemented'
 
-      newpath = ppath + [e1, e2] + cpath
+      newpath = ppath + path + cpath
       return ((part1, part2), newpath)
 
     def remove_option(options, option):
@@ -903,12 +910,34 @@ class Puzzle:
           newoptions.append(o)
 
       return newoptions
+ 
+    def manhatten(loca, locb):
+      ax, ay = loca
+      bx, by = locb
+      
+      return  abs(ax-bx) + abs(ay-by)
+
+    def manhatten_s(loc, string):
+      stringends = string[0]
+      ends = (stringends[0][0], stringends[1][0])
+      return min(manhatten(loc, ends[0]), manhatten(loc, ends[1]))
+
+    def sort_strings(ends, strings):
+      e1x, e1y = ends[0][0][0], ends[0][0][1]
+      e2x, e2y = ends[1][0][0], ends[1][0][1]
+      starts = (ends[0][0], ends[1][0])
+      return sorted(
+        strings,
+        key = lambda s: min(manhatten_s(starts[0], s), manhatten_s(starts[1], s))
+      )
 
     print('*'*20 + 'join_strings' + '*'*20)
     self.display(graph, [])
     strings.sort(key=lambda s: len(s[1]), reverse=True)
     a = strings[0]
     rest = strings[1:]
+    rest = sort_strings(a[0], rest)
+    print('*'*20)
     print('Building String from:', a)
     print('Remaining:', len(rest))
 
@@ -937,6 +966,7 @@ class Puzzle:
         rest = remove_option(options, child)
         start_cell = result['start_cell']
         end_cell = result['end_cell']
+        trace_path = result['trace_path']
 
         #print('Parent', parent)
         #print('Child', child)
@@ -944,27 +974,47 @@ class Puzzle:
         #print('start', start_cell)
         #print('end', end_cell)
 
-        merged = merge_strings(parent, child, (start_cell, end_cell))
+        merged = merge_strings(parent, child, trace_path, (start_cell, end_cell))
+
+        rest = sort_strings(merged[0], rest)
 
         print('Remaining:', len(rest))
-        self.display(graph, merged[1])
+        #self.display(graph, merged[1])
         
-        #if remaining is empty, we have our loop
-        if len(rest) == 0:
-          raise 'Finished'
-        
-        #TODO: Optimization: Check for any isolated strings, and reject this if so
+        #if remaining is empty, we have our (potential) loop
+        if parent == child:
+          print('Closing Result')
+          cost = self.display(graph, merged[1])
+          print('Cost:', cost)
+          return 
 
-        #Build new decision from remaining
-        decision = {
-          'type': 'string',
-          'a': merged,
-          'options': rest,
-          'index': 0,
-          'marker':  len(trail),
-          'init': 0,
-        }
-        decisions.append(decision)
+        if len(rest) == 0:
+          #solution must join the two ends
+          close = merged[0]
+          decision = {
+            'type': 'join',
+            'init': 0,
+            'index': 0,
+            'options': [(close)],
+            'marker': len(trail),
+            'invalid': [],
+            'strings_parent': merged,
+            'strings_child': merged,
+            'strings_rest': []
+          }
+          decisions.append(decision)
+        else:
+          #TODO: Optimization: Check for any isolated strings, and reject this if so
+          #Build new decision from remaining
+          decision = {
+            'type': 'string',
+            'a': merged,
+            'options': rest,
+            'index': 0,
+            'marker':  len(trail),
+            'init': 0,
+          }
+          decisions.append(decision)
       elif outcome == CONTINUE:
         pass
       elif outcome == DEADEND:
