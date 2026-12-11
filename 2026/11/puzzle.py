@@ -182,12 +182,37 @@ class Puzzle:
             mapped.append( ((lwr, upr), (-1*sgn, val - offset)) )
       return mapped
 
+    def compact(intervals):
+      print('*'*10, 'compact')
+      intervals = sorted(
+        set(intervals),
+        key=lambda p: (p[1][0], p[1][1], p[0][0])
+      )
+      compacted = []
+      for i in intervals:
+        if compacted:
+          (lwr, upr), transform = i
+          (plwr, pupr), ptransform = compacted[-1]
+          if transform == ptransform and lwr <= pupr:
+            merged = ( (plwr, max(pupr, upr)), transform )
+            compacted[-1] = merged
+          else:
+            compacted.append(i)
+        else:
+          compacted.append(i)
+
+      return compacted
+
     interval = (float("-inf"), float("+inf"))
     iresult = (1, 0)
 
     intervals = [(interval, iresult)]
-    for i in self.instructions:
-      intervals = map_intervals(intervals, i)
+    icount = len(self.instructions)
+    for i in range(icount):
+      instruction = self.instructions[i]
+      print(i+1, 'of', icount, ':', instruction, len(intervals))
+      intervals = map_intervals(intervals, instruction)
+      intervals = compact(intervals)
     return intervals
 
   def interval_execute(self, n):
