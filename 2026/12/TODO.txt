@@ -1,0 +1,5 @@
+# TODO
+
+- Keep traversal-state costs `(location, entry_side)` separate from the completed boundary-pair cost. They have the same tuple shape and must not share one `costs` entry.
+- If the search reaches the target cell but cannot connect from its current entry side to the target boundary port, keep exploring from that state; the cell may be reached again through a different entry side.
+- Verify the distance convention for crossing between adjacent child tiles. Decide whether that crossing contributes an extra step to the boundary-to-boundary cost, and check against the sample result.
