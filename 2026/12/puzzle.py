@@ -161,7 +161,7 @@ class Puzzle:
       print(row)
   
   def build_graph_nodes(self):
-    print('*'*20 + ' BUILDING GRAPH NODES ' + '*'*20)
+    #print('*'*20 + ' BUILDING GRAPH NODES ' + '*'*20)
     mx, my = (self.rw // 2, self.rh // 2)
     ports = {
       lt: (0, my),
@@ -183,13 +183,14 @@ class Puzzle:
         distance = room.distance(ports[p_in], ports[p_out])
         if distance == None:
           #print(p_in, ':', ports[p_in], '->', p_out, ':', ports[p_out], 'unreachable')
-          connections[(p_in, p_out)] = None
-          connections[(p_out, p_in)] = None
+          #connections[(p_in, p_out)] = None
+          #connections[(p_out, p_in)] = None
+          pass
         else:
           dead = False
           #print(p_in, ':', ports[p_in], '->', p_out, ':', ports[p_out], '=>', distance)
-          connections[(p_in, p_out)] = distance
-          connections[(p_out, p_in)] = distance
+          connections[((None, p_in), (None, p_out))] = distance
+          connections[((None, p_out), (None, p_in))] = distance
       node = {
         'dead': dead,
         'conns': connections
@@ -200,6 +201,7 @@ class Puzzle:
 
   def boundary_graph(self, rid, room, graph, boundaries, subgraphs):
     def shortest_path(start, end, graph, subgraphs):
+
       costs = defaultdict(lambda :  float("inf"))
       costs[start] = 0
       tovisit = [(start, 0)]
@@ -211,9 +213,12 @@ class Puzzle:
         node = graph[curloc]
         subnode = subgraphs[node['room']]
 
+        subconns = subnode['conns']
+
         if curloc == endloc:
           _exit = (inthru, endout)
-          exitcost = subnode['conns'].get(_exit)
+          #exitcost = subnode['conns'].get(_exit)
+          exitcost = subconns.get(_exit)
           if exitcost is not None:
             destcost = dist + exitcost
             if costs[end] > destcost:
@@ -222,40 +227,59 @@ class Puzzle:
           #print('Visiting Node:', node)
           #print('VIA:', subnode)
           for link in node['conns']:
+            _, ldest, lnextport = node['conns'][link]
+            location = (ldest, lnextport)
+
             if link == inthru:
               continue #don't use the way we came in
             #print(inthru, ' => ', link)
-            linkcost = subnode['conns'][(inthru, link)]
+            sconns = subnode['conns']
+            #linkcost = subnode['conns'][(inthru, link)]
+            linkcost = sconns.get((inthru, link), None)
             if linkcost == None:
-              #print('Deadend')
               pass
             else:
-              #print('cost', linkcost)
-              _, dest = node['conns'][link]
-              destcost = dist + linkcost
-              location = (dest, MIRRORS[link])
-              #print('Dest', location)
+              destcost = dist + linkcost + 1 #boundary cost
               if costs[location] > destcost:
                 costs[location] = destcost
                 tovisit.append( (location, destcost) )
       if end in costs:
-        print('PATH:', costs[end])
         return costs[end]
       else:
         return None
 
 
-    print('*'*20, 'GRAPH -> BOUNDARY', rid, '*'*20)
+    #print('*'*20, 'GRAPH -> BOUNDARY', rid, '*'*20)
+
+    flat_boundaries  = []
+    for loc, child_ports in boundaries.items():
+      for child_port in child_ports:
+        child_pos, side = child_port
+
+        summary_pos = loc if child_pos is None else (loc, child_pos)
+        summary_port = (summary_pos, side)
+
+        search_state = (loc, child_port)
+
+        flat_boundaries.append( (summary_port, search_state) )
+    """
     flat_boundaries = []
     for b in boundaries:
       for d in boundaries[b]:
         flat_boundaries.append((b, d))
+    """
     paths_to_trace = combinations(flat_boundaries, 2)
 
     connections = {}
     #for row in room.recursive:
     #  print(''.join(row))
     for path in paths_to_trace:
+      (summary_a, search_a), (summary_b, search_b) = path
+      cost = shortest_path(search_a, search_b, graph, subgraphs)
+      if cost is not None:
+        connections[(summary_a, summary_b)] = cost
+        connections[(summary_b, summary_a)] = cost
+      """
       a, b = path
       cost = shortest_path(a, b, graph, subgraphs)
       if cost is not None:
@@ -264,6 +288,7 @@ class Puzzle:
         connections[(b, a)] = cost
       #else:
       #  print(a, b, 'No path')
+      """
     isDead = len(connections) == 0
     return {
       'room': rid,
@@ -273,36 +298,64 @@ class Puzzle:
     raise 'stop'
     return connections
 
-  def build_recursive_graphs(self):
+  def build_recursive_graphs(self, nextgraphs, depth):
+    def conns_to_ports(conns):
+      ports = set()
+      
+      for (port_a, port_b), cost in conns.items():
+        if cost is None:
+          continue
+        ports.add(port_a)
+        ports.add(port_b)
+
+      return ports
+
     def conns_to_outs(conns):
+      #conns: {((None, 0), (None, 2)): 4, ((None, 2), (None, 0)): 4, ((None, 1), (None, 3)): 4, ((None, 3), (None, 1)): 4}
+      #         (loc, dir) -> (loc, dir): cost
       outs = {}
       for con in conns:
         if conns[con]:
           a, b = con
-          outs[a] = True
-          outs[b] = True
+          ad = a[1]
+          bd = b[1]
+          outs[ad] = True
+          outs[bd] = True
       return outs
+
+    def edge_offset(port):
+      loc, direction = port
+      if loc == None:
+        return None
+      else:
+        px, py = loc
+        return py if direction in [lt, rt] else px
+
+    def edge_match(port1, port2):
+      return edge_offset(port1) == edge_offset(port2)
 
     def nbrs(loc, conns):
       x, y = loc
-      outs = conns_to_outs(conns)
-      ports = {
+      ports = conns_to_ports(conns)
+      deltas = {
         lt: (-1,0),
         rt: ( 1,0),
         up: (0,-1),
         dn: (0, 1)
       }
       others = {}
-      for p in outs:
-        d = ports[p]
+      for port in ports:
+        p_pos, p_dir = port
+        d = deltas[p_dir]
+
         nx, ny = x + d[0], y + d[1]
         if nx >= 0 and nx < self.rw and ny >= 0 and ny < self.rh:
-          others[p] = 'internal', (nx, ny)
+          others[port] = 'internal', (nx, ny)
         else:
-          others[p] = 'external', p
+          others[port] = 'external', port
       return others
 
-    print('*'*20 + ' BUILDING GRAPH NODES ' + '*'*20)
+    print('*'*20 + ' BUILDING RECUR NODES @' + str(depth) + ' ' + '*'*20)
     graphs = {}
     for g in self.rooms:
       room = self.rooms[g]
@@ -312,7 +365,8 @@ class Puzzle:
         for x in range(room.w):
           gloc = (x, y)
           subroom = room.recursive[y][x]
-          subgraph = self.graphs[subroom]
+          #subgraph = self.graphs[subroom]
+          subgraph = nextgraphs[subroom]
           
           node = {
             'room': subroom,
@@ -322,70 +376,75 @@ class Puzzle:
             node['dead'] = True
           else:
             node['dead'] = False
+
             conns = nbrs((x, y), subgraph['conns'])
-            #print('*'*20)
-            #print('G:', g, (x, y))
-            #print(subgraph)
-            #print('*'*20)
             links = {
             }
-            #print(conns)
             for conn in conns:
               ctype, cloc = conns[conn]
+              cnloc, cndir = conn
 
               if ctype == 'internal':
                 ox, oy = cloc
                 other = room.recursive[oy][ox]
-                othergraph = self.graphs[other]
+                #othergraph = self.graphs[other]
+                othergraph = nextgraphs[other]
 
                 if not othergraph['dead']:
-                  otherouts = conns_to_outs(othergraph['conns'])
-                  mirror = MIRRORS[conn]
-                  #print('OTHER:', (ox, oy), '->', other, ':>', otherouts, mirror in otherouts)
-                  if mirror in otherouts:
-                    links[conn] = (other, cloc)
+                  #otherouts = conns_to_outs(othergraph['conns'])
+                  otherports = conns_to_ports(othergraph['conns'])
+
+                  mirror = MIRRORS[cndir]
+                  matches = [
+                    op for op in otherports if op[1] == mirror and edge_match(op, conn)
+                  ]
+
+                  if matches:
+                    if len(matches) > 1:
+                      raise 'Inconsitency Detected'
+                    else:
+                      links[conn] = (other, cloc, matches[0])
               elif ctype == 'external':
                 boundary = boundaries.get(gloc, [])
                 boundary.append(cloc) #there is a boundary in this 'direction'
                 boundaries[gloc] = boundary
+
             node['conns'] = links
             #print('*'*20)
             #print(g, (x, y), subroom, conns)
           graph[(x,y)] = node
-      graphs[g] = self.boundary_graph(g, room, graph, boundaries, self.graphs)
-    self.recursive_graph = graphs
+      graphs[g] = self.boundary_graph(g, room, graph, boundaries, nextgraphs)
+    return graphs
 
   def result(self):
-
+    depth = 8
     self.build_graph_nodes()
+    curgraphs = self.graphs
+    curgraphs = self.build_recursive_graphs(curgraphs, depth)
+    for d in range(depth-1, 0, -1):
+      curgraphs = self.build_recursive_graphs(curgraphs, d)
 
-    self.build_recursive_graphs()
-    for room in self.recursive_graph:
+    #for room in curgraphs:
+    #  print(room, curgraphs[room])
+
+    #We have backtracked
+    minfound = float("inf")
+    for room in curgraphs:
       print('*'*20, room, '*'*20)
-      graph = self.recursive_graph[room]
+      graph = curgraphs[room]
       if graph['dead']:
-        print('>- dead -<')
+        #print('>- dead -<')
+        pass
       else:
         for conn in graph['conns']:
-          print(conn, 'costs', graph['conns'][conn])
-
-    depth = 8
-    print('Room Size:', self.rw, 'x', self.rh)
-    size = pow(self.rh, depth+1)
-    print('Recursive Size:', size)
-    self.start = 'T'
-    starts = []
-    for g in self.graphs:
-      node = self.graphs[g]
-      if not node['dead']:
-        valid = False
-        for con in node['conns']:
-          if con[0] == lt: #enters from the left
-            valid = True
-        if valid:
-          starts.append(g)
-
-    print('Num Starting Points', len(starts))
+          a, b = conn
+          ad, bd = a[1], b[1]
+          if ad == lt and bd == rt:
+            thiscost = graph['conns'][conn]
+            print('Path Found at cost:', thiscost)
+            if thiscost < minfound:
+              minfound = thiscost
+    print('Best path:', minfound)
 
 
 if __name__ == '__main__':
