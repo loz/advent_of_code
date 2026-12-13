@@ -2,6 +2,7 @@ import sys
 from colorama import Fore
 from itertools import combinations
 from collections import defaultdict
+import heapq
 
 lt = 0
 rt = 1
@@ -201,61 +202,65 @@ class Puzzle:
 
   def boundary_graph(self, rid, room, graph, boundaries, subgraphs):
     def shortest_path(start, end, graph, subgraphs):
+      # The search state includes the exact entry port: reaching one child
+      # region through different boundary ports can allow different exits.
+      costs = {start: 0}
+      tovisit = [(0, start)]
+      endloc, endport = end
+      best_end = float("inf")
 
-      costs = defaultdict(lambda :  float("inf"))
-      costs[start] = 0
-      tovisit = [(start, 0)]
-      endloc, endout = end
       while tovisit:
-        cur, dist = tovisit.pop()
-        
+        dist, cur = heapq.heappop(tovisit)
+        if dist != costs.get(cur):
+          continue
+        if dist >= best_end:
+          break
+
         curloc, inthru = cur
         node = graph[curloc]
         subnode = subgraphs[node['room']]
 
-        subconns = subnode['conns']
-
+        # A destination boundary is an exit port, not an arrival state. Check
+        # its exact entry-to-exit cost, but keep searching if this arrival
+        # cannot reach that port; another arrival at this cell may be viable.
         if curloc == endloc:
-          _exit = (inthru, endout)
-          #exitcost = subnode['conns'].get(_exit)
-          exitcost = subconns.get(_exit)
+          exitcost = subnode['conns'].get((inthru, endport))
           if exitcost is not None:
-            destcost = dist + exitcost
-            if costs[end] > destcost:
-              costs[end] = destcost
-        else:
-          #print('Visiting Node:', node)
-          #print('VIA:', subnode)
-          for link in node['conns']:
-            _, ldest, lnextport = node['conns'][link]
-            location = (ldest, lnextport)
+            best_end = min(best_end, dist + exitcost)
 
-            if link == inthru:
-              continue #don't use the way we came in
-            #print(inthru, ' => ', link)
-            sconns = subnode['conns']
-            #linkcost = subnode['conns'][(inthru, link)]
-            linkcost = sconns.get((inthru, link), None)
-            if linkcost == None:
-              pass
-            else:
-              destcost = dist + linkcost + 1 #boundary cost
-              if costs[location] > destcost:
-                costs[location] = destcost
-                tovisit.append( (location, destcost) )
-      if end in costs:
-        return costs[end]
-      else:
-        return None
+        # Traverse adjacent children only when this exact entry can reach the
+        # chosen exit port in the current child.
+        for exitport, link in node['conns'].items():
+          if exitport == inthru:
+            continue  # Returning immediately through the same port is redundant.
+
+          linkcost = subnode['conns'].get((inthru, exitport))
+          if linkcost is None:
+            continue
+
+          # The link retains the neighbor's exact matching entry port. Count
+          # one grid step for crossing the seam between these child regions.
+          _, destloc, next_entryport = link
+          next_state = (destloc, next_entryport)
+          destcost = dist + linkcost + 1
+          if destcost < costs.get(next_state, float("inf")):
+            costs[next_state] = destcost
+            heapq.heappush(tovisit, (destcost, next_state))
+
+      return None if best_end == float("inf") else best_end
 
 
     #print('*'*20, 'GRAPH -> BOUNDARY', rid, '*'*20)
 
-    flat_boundaries  = []
+    # Keep each region boundary port distinct from the child-local port used
+    # by the path search inside that child.
+    flat_boundaries = []
     for loc, child_ports in boundaries.items():
       for child_port in child_ports:
         child_pos, side = child_port
 
+        # Nest one coordinate frame per expansion level while keeping side
+        # as the scalar direction used by neighboring-region matching.
         summary_pos = loc if child_pos is None else (loc, child_pos)
         summary_port = (summary_pos, side)
 
@@ -295,8 +300,6 @@ class Puzzle:
       'dead': isDead,
       'conns': connections
     }
-    raise 'stop'
-    return connections
 
   def build_recursive_graphs(self, nextgraphs, depth):
     def conns_to_ports(conns):
@@ -310,26 +313,29 @@ class Puzzle:
 
       return ports
 
-    def conns_to_outs(conns):
-      #conns: {((None, 0), (None, 2)): 4, ((None, 2), (None, 0)): 4, ((None, 1), (None, 3)): 4, ((None, 3), (None, 1)): 4}
-      #         (loc, dir) -> (loc, dir): cost
-      outs = {}
-      for con in conns:
-        if conns[con]:
-          a, b = con
-          ad = a[1]
-          bd = b[1]
-          outs[ad] = True
-          outs[bd] = True
-      return outs
-
     def edge_offset(port):
       loc, direction = port
       if loc == None:
         return None
-      else:
-        px, py = loc
-        return py if direction in [lt, rt] else px
+
+      # Summary positions nest a coordinate pair for each expansion level.
+      # Compare the along-edge coordinate at every level, not one component
+      # of the nested tuple, so aligned ports remain matched at greater depth.
+      axis = 1 if direction in (lt, rt) else 0
+      levels = []
+
+      def collect_coordinate_levels(position):
+        if position is None:
+          return
+        if (isinstance(position, tuple) and len(position) == 2
+            and all(isinstance(value, int) for value in position)):
+          levels.append(position)
+          return
+        for part in position:
+          collect_coordinate_levels(part)
+
+      collect_coordinate_levels(loc)
+      return tuple(position[axis] for position in levels)
 
     def edge_match(port1, port2):
       return edge_offset(port1) == edge_offset(port2)
@@ -421,29 +427,22 @@ class Puzzle:
     self.build_graph_nodes()
     curgraphs = self.graphs
     curgraphs = self.build_recursive_graphs(curgraphs, depth)
-    for d in range(depth-1, 0, -1):
+    for d in range(depth, 0, -1):
       curgraphs = self.build_recursive_graphs(curgraphs, d)
 
     #for room in curgraphs:
     #  print(room, curgraphs[room])
 
-    #We have backtracked
+    # The expanded workshop is rooted at one T room; paths through summaries
+    # for other room types are not valid whole-map answers.
+    root_graph = curgraphs['T']
     minfound = float("inf")
-    for room in curgraphs:
-      print('*'*20, room, '*'*20)
-      graph = curgraphs[room]
-      if graph['dead']:
-        #print('>- dead -<')
-        pass
-      else:
-        for conn in graph['conns']:
-          a, b = conn
-          ad, bd = a[1], b[1]
-          if ad == lt and bd == rt:
-            thiscost = graph['conns'][conn]
-            print('Path Found at cost:', thiscost)
-            if thiscost < minfound:
-              minfound = thiscost
+    if not root_graph['dead']:
+      for conn, thiscost in root_graph['conns'].items():
+        a, b = conn
+        if a[1] == lt and b[1] == rt:
+          print('Path Found at cost:', thiscost)
+          minfound = min(minfound, thiscost)
     print('Best path:', minfound)
 
 
